@@ -29,6 +29,7 @@ from .from_scratch_aes import (
     render_from_scratch_aes_top,
     render_from_scratch_aes_wordserial_top,
 )
+from .from_scratch_capabilities import runnable_from_scratch_kinds
 from .from_scratch_frontier import FROM_SCRATCH_TRANSITIONS, generate_from_scratch_followups
 from .llm import LLMProvider
 from .passport import DesignPassport
@@ -6264,21 +6265,8 @@ def _current_priority_auto_direction_ids(entries: list[dict[str, Any]]) -> set[s
     next_stage = {
         "nobram_key_schedule_valid_hold_microarch",
         "nobram_sbox_key_schedule_mode_share",
-        "from_scratch_aes_iterative_core",
-        "from_scratch_aes_keyseq_core",
-        "from_scratch_aes_wordserial_core",
-        "from_scratch_aes_rolling_key_core",
-        "from_scratch_aes_rolling_wordserial_core",
-        "from_scratch_aes_rolling_byteserial_core",
-        "from_scratch_aes_rolling_wordserial_colserial_core",
-        "from_scratch_aes_single_sbox_core",
-        "from_scratch_aes_single_sbox_colserial_core",
-        "from_scratch_aes_true_single_sbox_core",
-        "from_scratch_aes_true_single_sbox_mode_core",
-        "from_scratch_aes_true_single_sbox_mode_split_core",
-        "from_scratch_aes_single_sbox_mode_core",
-        "from_scratch_aes_single_sbox_mode_split_core",
     }
+    next_stage.update(runnable_from_scratch_kinds())
     present = {str(entry.get("direction_id") or entry.get("name")) for entry in entries}
     selected = next_stage.intersection(present)
     return selected if selected else set()

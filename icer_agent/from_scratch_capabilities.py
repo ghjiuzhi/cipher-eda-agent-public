@@ -159,6 +159,10 @@ def recommended_axis_capability(axis: str) -> dict[str, Any]:
     return capability
 
 
+def runnable_from_scratch_kinds() -> set[str]:
+    return set(FROM_SCRATCH_CANDIDATE_CAPABILITIES)
+
+
 def _normalize_candidate_kind(kind_or_name: str) -> str:
     value = str(kind_or_name or "")
     if value.startswith("controller_"):

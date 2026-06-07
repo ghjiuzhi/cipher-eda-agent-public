@@ -5,6 +5,7 @@ from pathlib import Path
 from icer_agent import aes_agent
 from icer_agent.aes_agent import AESAgentController, apply_artifact_proposal, parse_artifact_proposal
 from icer_agent.candidates import CandidateSpec
+from icer_agent.from_scratch_capabilities import runnable_from_scratch_kinds
 from icer_agent.from_scratch_aes import (
     aes128_decrypt_block,
     aes128_encrypt_block,
@@ -2324,6 +2325,24 @@ automation:
     assert "missing generator: from_scratch_aes_composite_field_sbox_core" in summary_text
     assert "nearest existing: from_scratch_aes_true_single_sbox_mode_core" in summary_text
     assert "Stop reason" in summary_text
+
+
+def test_from_scratch_priority_auto_directions_follow_runnable_registry():
+    runnable = runnable_from_scratch_kinds()
+    entries = [
+        {"name": kind, "direction_id": kind}
+        for kind in runnable
+    ]
+    entries.append(
+        {
+            "name": "from_scratch_aes_composite_field_sbox_core",
+            "direction_id": "from_scratch_aes_composite_field_sbox_core",
+        }
+    )
+
+    selected = aes_agent._current_priority_auto_direction_ids(entries)
+
+    assert selected == runnable
 
 
 def test_auto_run_queue_excludes_closed_and_previously_evidenced_candidates(tmp_path):

@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from .from_scratch_capabilities import runnable_from_scratch_kinds
+
 
 @dataclass(frozen=True)
 class CandidateSpec:
@@ -211,24 +213,10 @@ def _default_tier(kind: str) -> str:
         return "rtl_structural"
     if kind in {
         "from_scratch_architecture",
-        "from_scratch_aes_iterative_core",
         "architecture",
         "round_reuse_min_area",
         "byte_serial_aes_core",
         "min_area_bram_serial_core",
-        "from_scratch_aes_keyseq_core",
-        "from_scratch_aes_wordserial_core",
-        "from_scratch_aes_rolling_key_core",
-        "from_scratch_aes_rolling_wordserial_core",
-        "from_scratch_aes_rolling_byteserial_core",
-        "from_scratch_aes_rolling_wordserial_colserial_core",
-        "from_scratch_aes_single_sbox_core",
-        "from_scratch_aes_single_sbox_colserial_core",
-        "from_scratch_aes_true_single_sbox_core",
-        "from_scratch_aes_true_single_sbox_mode_core",
-        "from_scratch_aes_true_single_sbox_mode_split_core",
-        "from_scratch_aes_single_sbox_mode_core",
-        "from_scratch_aes_single_sbox_mode_split_core",
-    }:
+    } or kind in runnable_from_scratch_kinds():
         return "architecture"
     return "rtl_light"

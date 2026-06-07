@@ -1,5 +1,15 @@
-from icer_agent.from_scratch_capabilities import candidate_capability, recommended_axis_capability
+from icer_agent.candidates import _default_tier
+from icer_agent.from_scratch_capabilities import candidate_capability, recommended_axis_capability, runnable_from_scratch_kinds
 from icer_agent.from_scratch_frontier import generate_from_scratch_followups
+
+
+def test_from_scratch_runnable_registry_is_candidate_tier_source_of_truth():
+    runnable = runnable_from_scratch_kinds()
+
+    assert "from_scratch_aes_true_single_sbox_mode_core" in runnable
+    assert "from_scratch_aes_composite_field_sbox_core" not in runnable
+    assert all(_default_tier(kind) == "architecture" for kind in runnable)
+    assert all(candidate_capability(kind)["runnable"] is True for kind in runnable)
 
 
 def test_from_scratch_capability_registry_marks_existing_generators_runnable():

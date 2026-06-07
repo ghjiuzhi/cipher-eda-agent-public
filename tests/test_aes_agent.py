@@ -2345,6 +2345,10 @@ def test_from_scratch_priority_auto_directions_follow_runnable_registry():
     assert selected == runnable
 
 
+def test_from_scratch_generator_map_matches_runnable_registry():
+    assert aes_agent.implemented_from_scratch_candidate_kinds() == runnable_from_scratch_kinds()
+
+
 def test_auto_run_queue_excludes_closed_and_previously_evidenced_candidates(tmp_path):
     config_path = _make_project(tmp_path)
     _prepare_next_stage_structural_baseline(config_path)

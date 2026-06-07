@@ -2152,34 +2152,9 @@ def _apply_controller_candidate_strategy(candidate_dir: Path, *, spec: Candidate
         changed = _apply_top_invshiftrow_input_prune(candidate_dir, top_module=config.top_module) or changed
     if spec.kind in {"nobram_key_schedule_valid_hold_microarch", "nobram_sbox_key_schedule_mode_share"}:
         changed = _apply_combo_area_candidate(candidate_dir, kind=spec.kind, top_module=config.top_module) or changed
-    if spec.kind == "from_scratch_aes_iterative_core":
-        changed = _apply_from_scratch_aes_iterative_core(candidate_dir, top_module=config.top_module) or changed
-    if spec.kind == "from_scratch_aes_keyseq_core":
-        changed = _apply_from_scratch_aes_keyseq_core(candidate_dir, top_module=config.top_module) or changed
-    if spec.kind == "from_scratch_aes_wordserial_core":
-        changed = _apply_from_scratch_aes_wordserial_core(candidate_dir, top_module=config.top_module) or changed
-    if spec.kind == "from_scratch_aes_rolling_key_core":
-        changed = _apply_from_scratch_aes_rolling_key_core(candidate_dir, top_module=config.top_module) or changed
-    if spec.kind == "from_scratch_aes_rolling_wordserial_core":
-        changed = _apply_from_scratch_aes_rolling_wordserial_core(candidate_dir, top_module=config.top_module) or changed
-    if spec.kind == "from_scratch_aes_rolling_byteserial_core":
-        changed = _apply_from_scratch_aes_rolling_byteserial_core(candidate_dir, top_module=config.top_module) or changed
-    if spec.kind == "from_scratch_aes_rolling_wordserial_colserial_core":
-        changed = _apply_from_scratch_aes_rolling_wordserial_colserial_core(candidate_dir, top_module=config.top_module) or changed
-    if spec.kind == "from_scratch_aes_single_sbox_core":
-        changed = _apply_from_scratch_aes_single_sbox_core(candidate_dir, top_module=config.top_module) or changed
-    if spec.kind == "from_scratch_aes_single_sbox_colserial_core":
-        changed = _apply_from_scratch_aes_single_sbox_colserial_core(candidate_dir, top_module=config.top_module) or changed
-    if spec.kind == "from_scratch_aes_true_single_sbox_core":
-        changed = _apply_from_scratch_aes_true_single_sbox_core(candidate_dir, top_module=config.top_module) or changed
-    if spec.kind == "from_scratch_aes_true_single_sbox_mode_core":
-        changed = _apply_from_scratch_aes_true_single_sbox_mode_core(candidate_dir, top_module=config.top_module) or changed
-    if spec.kind == "from_scratch_aes_true_single_sbox_mode_split_core":
-        changed = _apply_from_scratch_aes_true_single_sbox_mode_split_core(candidate_dir, top_module=config.top_module) or changed
-    if spec.kind == "from_scratch_aes_single_sbox_mode_core":
-        changed = _apply_from_scratch_aes_single_sbox_mode_core(candidate_dir, top_module=config.top_module) or changed
-    if spec.kind == "from_scratch_aes_single_sbox_mode_split_core":
-        changed = _apply_from_scratch_aes_single_sbox_mode_split_core(candidate_dir, top_module=config.top_module) or changed
+    from_scratch_generator = _from_scratch_generator_for_kind(spec.kind)
+    if from_scratch_generator is not None:
+        changed = from_scratch_generator(candidate_dir, top_module=config.top_module) or changed
     if spec.tier == "architecture" or spec.kind in {"round_reuse_min_area", "byte_serial_aes_core", "min_area_bram_serial_core"}:
         changed = _apply_architecture_area_candidate(candidate_dir, kind=spec.kind, top_module=config.top_module) or changed
     if spec.kind.startswith("combo_"):
@@ -4723,6 +4698,33 @@ def _apply_from_scratch_aes_single_sbox_mode_split_core(candidate_dir: Path, *, 
         + "\n",
     )
     return True
+
+
+def _from_scratch_generator_map() -> dict[str, Callable[..., bool]]:
+    return {
+        "from_scratch_aes_iterative_core": _apply_from_scratch_aes_iterative_core,
+        "from_scratch_aes_keyseq_core": _apply_from_scratch_aes_keyseq_core,
+        "from_scratch_aes_wordserial_core": _apply_from_scratch_aes_wordserial_core,
+        "from_scratch_aes_rolling_key_core": _apply_from_scratch_aes_rolling_key_core,
+        "from_scratch_aes_rolling_wordserial_core": _apply_from_scratch_aes_rolling_wordserial_core,
+        "from_scratch_aes_rolling_byteserial_core": _apply_from_scratch_aes_rolling_byteserial_core,
+        "from_scratch_aes_rolling_wordserial_colserial_core": _apply_from_scratch_aes_rolling_wordserial_colserial_core,
+        "from_scratch_aes_single_sbox_core": _apply_from_scratch_aes_single_sbox_core,
+        "from_scratch_aes_single_sbox_colserial_core": _apply_from_scratch_aes_single_sbox_colserial_core,
+        "from_scratch_aes_true_single_sbox_core": _apply_from_scratch_aes_true_single_sbox_core,
+        "from_scratch_aes_true_single_sbox_mode_core": _apply_from_scratch_aes_true_single_sbox_mode_core,
+        "from_scratch_aes_true_single_sbox_mode_split_core": _apply_from_scratch_aes_true_single_sbox_mode_split_core,
+        "from_scratch_aes_single_sbox_mode_core": _apply_from_scratch_aes_single_sbox_mode_core,
+        "from_scratch_aes_single_sbox_mode_split_core": _apply_from_scratch_aes_single_sbox_mode_split_core,
+    }
+
+
+def _from_scratch_generator_for_kind(kind: str) -> Callable[..., bool] | None:
+    return _from_scratch_generator_map().get(kind)
+
+
+def implemented_from_scratch_candidate_kinds() -> set[str]:
+    return set(_from_scratch_generator_map())
 
 
 def _apply_key_extend_output_register_prune(candidate_dir: Path) -> bool:

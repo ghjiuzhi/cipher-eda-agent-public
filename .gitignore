@@ -1,0 +1,14 @@
+.env
+.git/
+.git-ext/
+runs/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.pytest_runtime_tmp/
+.pytest_tmp/
+.mypy_cache/
+.ruff_cache/
+vivado.log
+vivado.jou
+~$*.docx

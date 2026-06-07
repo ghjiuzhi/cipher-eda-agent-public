@@ -1,0 +1,11 @@
+{
+  "task_id": "adder",
+  "natural_language_spec": "Implement a combinational 4-bit unsigned adder. Inputs a and b are 4-bit unsigned values. Output y is the 5-bit unsigned sum of a and b. The module must be purely combinational and synthesizable.",
+  "module_signature": "module adder(input [3:0] a, input [3:0] b, output [4:0] y);",
+  "rtl_filename": "adder.v",
+  "testbench_path": "tb_adder.v",
+  "seed_bug_path": "buggy_adder.v",
+  "max_repair_rounds": 3,
+  "timeout_sec": 30
+}
+

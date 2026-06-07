@@ -2311,6 +2311,8 @@ automation:
     assert campaign_state["direction_states"]["from_scratch_sbox_true_single_mode_split"]["closed"] is True
     assert campaign_state["recommended_next_axes"][0]["axis"] == "from_scratch_composite_field_sbox"
     assert campaign_state["recommended_next_axes"][0]["runnable"] is False
+    assert campaign_state["recommended_next_axes"][0]["missing_generator_kind"] == "from_scratch_aes_composite_field_sbox_core"
+    assert "from_scratch_aes_true_single_sbox_mode_core" in campaign_state["recommended_next_axes"][0]["nearest_existing_generators"]
     assert any(item["name"] == "from_scratch_aes_true_single_sbox_mode_split_core" for item in implementation_summary["ranked"])
     decisions = json.loads((run_dir / "auto_advance_decisions.json").read_text(encoding="utf-8"))
     assert decisions["decisions"][0]["decision"] == "record_evidence_candidate_not_better"
@@ -2319,6 +2321,8 @@ automation:
     assert "from_scratch_aes_true_single_sbox_mode_split_core" in summary_text
     assert "dominated" in summary_text
     assert "from_scratch_composite_field_sbox" in summary_text
+    assert "missing generator: from_scratch_aes_composite_field_sbox_core" in summary_text
+    assert "nearest existing: from_scratch_aes_true_single_sbox_mode_core" in summary_text
     assert "Stop reason" in summary_text
 
 

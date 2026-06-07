@@ -1,4 +1,27 @@
+from icer_agent.from_scratch_capabilities import candidate_capability, recommended_axis_capability
 from icer_agent.from_scratch_frontier import generate_from_scratch_followups
+
+
+def test_from_scratch_capability_registry_marks_existing_generators_runnable():
+    capability = candidate_capability("from_scratch_aes_true_single_sbox_mode_core")
+
+    assert capability["runnable"] is True
+    assert capability["kind"] == "from_scratch_aes_true_single_sbox_mode_core"
+    assert capability["algorithmic_frontier"] == "from_scratch_aes"
+    assert capability["microarchitecture_family"] == "true_single_sbox"
+    assert capability["sbox_ports"] == 1
+    assert capability["key_schedule_mode"] == "shared_single_sbox"
+    assert capability["mixcolumns_mode"] == "round_parallel"
+    assert capability["resource_backend"] == "mode_addressed_lutrom"
+
+
+def test_from_scratch_capability_registry_describes_non_runnable_research_axis():
+    capability = recommended_axis_capability("from_scratch_composite_field_sbox")
+
+    assert capability["runnable"] is False
+    assert capability["missing_generator_kind"] == "from_scratch_aes_composite_field_sbox_core"
+    assert "from_scratch_aes_true_single_sbox_mode_core" in capability["nearest_existing_generators"]
+    assert capability["algorithmic_frontier"] == "from_scratch_aes"
 
 
 def test_from_scratch_frontier_generates_concrete_mode_split_followup():
@@ -142,11 +165,23 @@ def test_from_scratch_frontier_recommends_next_axes_for_dominated_mode_split():
         {
             "axis": "from_scratch_composite_field_sbox",
             "reason": "mode-split LUT decode was dominated; try algorithmic S-box logic instead of table-shape sweeps",
+            "algorithmic_frontier": "from_scratch_aes",
             "runnable": False,
+            "missing_generator_kind": "from_scratch_aes_composite_field_sbox_core",
+            "nearest_existing_generators": [
+                "from_scratch_aes_true_single_sbox_mode_core",
+                "from_scratch_aes_true_single_sbox_core",
+            ],
         },
         {
             "axis": "from_scratch_key_schedule_register_prune",
             "reason": "mode-split did not reduce LUT; migrate proven register-prune pressure to the from-scratch key schedule",
+            "algorithmic_frontier": "from_scratch_aes",
             "runnable": False,
+            "missing_generator_kind": "from_scratch_aes_true_single_sbox_mode_rolling_prune_core",
+            "nearest_existing_generators": [
+                "from_scratch_aes_rolling_key_core",
+                "from_scratch_aes_true_single_sbox_mode_core",
+            ],
         },
     ]

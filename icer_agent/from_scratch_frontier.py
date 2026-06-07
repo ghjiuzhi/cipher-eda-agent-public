@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from .from_scratch_capabilities import candidate_capability, recommended_axis_capability
+
 
 FROM_SCRATCH_TRANSITIONS: dict[str, dict[str, Any]] = {
     "from_scratch_aes_true_single_sbox_mode_core": {
@@ -54,6 +56,10 @@ def generate_from_scratch_followups(
         if not transition:
             skipped.append({"candidate": candidate, "reason": "no_known_from_scratch_transition"})
             continue
+        followup_capability = candidate_capability(str(transition.get("kind") or transition.get("name") or ""))
+        if not followup_capability.get("runnable"):
+            skipped.append({"candidate": candidate, "reason": "missing_rtl_generator"})
+            continue
         direction_id = str(transition.get("direction_id") or decision.get("direction_id") or "")
         parent_direction_id = str(decision.get("direction_id") or "")
         if direction_id in closed or parent_direction_id in closed:
@@ -63,7 +69,9 @@ def generate_from_scratch_followups(
         if followup_name in existing_candidates or followup_name in already_run:
             skipped.append({"candidate": candidate, "reason": "followup_already_exists"})
             continue
-        followups.append(dict(transition))
+        enriched = dict(followup_capability)
+        enriched.update(dict(transition))
+        followups.append(enriched)
 
     return {
         "followups": followups,
@@ -103,15 +111,8 @@ def _is_dominated_mode_split(decision: dict[str, Any]) -> bool:
 def _recommended_next_axes(dominated_directions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     if not any(item.get("direction_id") == "from_scratch_sbox_true_single_mode_split" for item in dominated_directions):
         return []
-    return [
-        {
-            "axis": "from_scratch_composite_field_sbox",
-            "reason": "mode-split LUT decode was dominated; try algorithmic S-box logic instead of table-shape sweeps",
-            "runnable": False,
-        },
-        {
-            "axis": "from_scratch_key_schedule_register_prune",
-            "reason": "mode-split did not reduce LUT; migrate proven register-prune pressure to the from-scratch key schedule",
-            "runnable": False,
-        },
-    ]
+    composite_field = recommended_axis_capability("from_scratch_composite_field_sbox")
+    composite_field["reason"] = "mode-split LUT decode was dominated; try algorithmic S-box logic instead of table-shape sweeps"
+    register_prune = recommended_axis_capability("from_scratch_key_schedule_register_prune")
+    register_prune["reason"] = "mode-split did not reduce LUT; migrate proven register-prune pressure to the from-scratch key schedule"
+    return [composite_field, register_prune]

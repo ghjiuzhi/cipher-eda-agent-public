@@ -6840,6 +6840,11 @@ def _from_scratch_campaign_summary_markdown(state: dict[str, Any]) -> str:
         lines.extend(["", "## Recommended Next Axes"])
         for item in state.get("recommended_next_axes") or []:
             lines.append(f"- {item.get('axis')} (runnable={item.get('runnable')}): {item.get('reason')}")
+            if item.get("missing_generator_kind"):
+                lines.append(f"  missing generator: {item.get('missing_generator_kind')}")
+            nearest = [str(generator) for generator in item.get("nearest_existing_generators") or []]
+            if nearest:
+                lines.append(f"  nearest existing: {', '.join(nearest)}")
     return "\n".join(lines) + "\n"
 
 

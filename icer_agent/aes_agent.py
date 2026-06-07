@@ -569,6 +569,8 @@ class AESAgentController:
         run_dir: Path,
         queue_record: dict[str, Any],
         candidate_results: list[dict[str, Any]],
+        *,
+        current_campaign_ledger: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         implementation_summary = _implementation_summary(
             candidate_results,
@@ -581,6 +583,7 @@ class AESAgentController:
             candidate_results,
             implementation_summary,
             prior_ledger=prior_ledger,
+            current_campaign_ledger=current_campaign_ledger,
             max_repair_rounds=self.config.agent.max_repair_rounds,
         )
         _write(run_dir / "auto_advance_decisions.json", json.dumps(decisions, ensure_ascii=False, indent=2))
@@ -610,6 +613,8 @@ class AESAgentController:
             "iterations": [],
             "generated_followups": [],
             "closed_directions": [],
+            "direction_states": {},
+            "recommended_next_axes": [],
             "stop_reason": "",
         }
         decisions = initial_decisions
@@ -645,6 +650,11 @@ class AESAgentController:
                 break
             state["generated_followups"].extend(followup_names)
             existing_candidates.update(followup_names)
+            comparison_ledger = _campaign_implementation_ledger(
+                candidate_results,
+                weights=self.config.scenario.objective_weights,
+                min_wns_ns=float(self.config.scenario.hard_constraints.get("timing_wns_min_ns", 0.0)),
+            )
             candidate_results.extend(
                 self._run_candidate_batch(
                     followup_names,
@@ -665,6 +675,20 @@ class AESAgentController:
                 run_dir,
                 {"queued": [_queue_item_from_followup(item) for item in followups if str(item.get("name")) in followup_names]},
                 candidate_results,
+                current_campaign_ledger=comparison_ledger,
+            )
+            post_frontier = generate_from_scratch_followups(
+                decisions,
+                existing_candidates=existing_candidates,
+                already_run={str(item.get("name")) for item in candidate_results if item.get("name")},
+                direction_state=_direction_state_from_decisions(decisions),
+                max_followups=0,
+            )
+            iteration_record["dominated_directions"] = post_frontier.get("dominated_directions", [])
+            _record_campaign_dominated_directions(state, list(post_frontier.get("dominated_directions") or []))
+            state["recommended_next_axes"] = _merge_recommended_axes(
+                list(state.get("recommended_next_axes") or []),
+                list(post_frontier.get("recommended_next_axes") or []),
             )
             new_best = _campaign_best_record(candidate_results, weights=self.config.scenario.objective_weights)
             iteration_record["best_after_followups"] = new_best
@@ -6572,8 +6596,10 @@ def _auto_advance_decisions(
     implementation_summary: dict[str, Any],
     *,
     prior_ledger: dict[str, Any] | None = None,
+    current_campaign_ledger: dict[str, Any] | None = None,
     max_repair_rounds: int = 0,
 ) -> dict[str, Any]:
+    comparison_ledger = _merge_best_by_resource_mode(prior_ledger, current_campaign_ledger)
     ranked_by_name = {str(item.get("name")): item for item in implementation_summary.get("ranked", [])}
     results_by_name = {str(item.get("name")): item for item in candidate_results}
     baseline = next((item for item in implementation_summary.get("ranked", []) if item.get("name") == "baseline"), None)
@@ -6592,7 +6618,7 @@ def _auto_advance_decisions(
         if ranked:
             metrics = dict(ranked.get("metrics") or {})
             resource_mode = "bram_tradeoff" if float(metrics.get("bram", 0.0)) > baseline_bram else "no_bram"
-            prior_best = dict(dict((prior_ledger or {}).get("best_by_resource_mode") or {}).get(resource_mode) or {})
+            prior_best = dict(dict(comparison_ledger.get("best_by_resource_mode") or {}).get(resource_mode) or {})
             candidate_area = _area_cost(metrics)
             if prior_best:
                 current_best_name = str(prior_best.get("name") or "")
@@ -6696,6 +6722,22 @@ def _queue_item_from_followup(followup: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _merge_best_by_resource_mode(
+    prior_ledger: dict[str, Any] | None,
+    current_campaign_ledger: dict[str, Any] | None,
+) -> dict[str, Any]:
+    merged: dict[str, Any] = {"best_by_resource_mode": {}}
+    for ledger in [prior_ledger or {}, current_campaign_ledger or {}]:
+        for mode, item in dict(ledger.get("best_by_resource_mode") or {}).items():
+            candidate = dict(item or {})
+            if not candidate:
+                continue
+            current = dict(merged["best_by_resource_mode"].get(mode) or {})
+            if not current or _area_cost(dict(candidate.get("metrics") or {})) < _area_cost(dict(current.get("metrics") or {})):
+                merged["best_by_resource_mode"][mode] = candidate
+    return merged
+
+
 def _campaign_best_record(candidate_results: list[dict[str, Any]], *, weights: dict[str, float]) -> dict[str, Any]:
     summary = _implementation_summary(candidate_results, weights=weights, min_wns_ns=0.0)
     ranked = list(summary.get("ranked") or [])
@@ -6710,6 +6752,23 @@ def _campaign_best_record(candidate_results: list[dict[str, Any]], *, weights: d
     }
 
 
+def _campaign_implementation_ledger(
+    candidate_results: list[dict[str, Any]],
+    *,
+    weights: dict[str, float],
+    min_wns_ns: float,
+) -> dict[str, Any]:
+    summary = _implementation_summary(candidate_results, weights=weights, min_wns_ns=min_wns_ns)
+    best_by_resource_mode: dict[str, dict[str, Any]] = {}
+    for item in summary.get("ranked", []):
+        metrics = dict(item.get("metrics") or {})
+        mode = "bram_tradeoff" if float(metrics.get("bram", 0.0)) > 0 else "no_bram"
+        current = dict(best_by_resource_mode.get(mode) or {})
+        if not current or _area_cost(metrics) < _area_cost(dict(current.get("metrics") or {})):
+            best_by_resource_mode[mode] = dict(item)
+    return {"best_by_resource_mode": best_by_resource_mode}
+
+
 def _campaign_area_improvement(before: dict[str, Any], after: dict[str, Any]) -> float:
     if not before or not after:
         return 0.0
@@ -6718,6 +6777,34 @@ def _campaign_area_improvement(before: dict[str, Any], after: dict[str, Any]) ->
     if before_area is None or after_area is None:
         return 0.0
     return max(0.0, float(before_area) - float(after_area))
+
+
+def _record_campaign_dominated_directions(state: dict[str, Any], dominated_directions: list[dict[str, Any]]) -> None:
+    direction_states = dict(state.get("direction_states") or {})
+    for item in dominated_directions:
+        direction_id = str(item.get("direction_id") or "")
+        if not direction_id:
+            continue
+        direction_states[direction_id] = {
+            "status": "dominated",
+            "closed": True,
+            "candidate": item.get("candidate"),
+            "reason": item.get("reason"),
+            "area_delta_to_current_best": item.get("area_delta_to_current_best"),
+        }
+    state["direction_states"] = direction_states
+
+
+def _merge_recommended_axes(existing: list[dict[str, Any]], incoming: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    merged: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in existing + incoming:
+        axis = str(item.get("axis") or "")
+        if not axis or axis in seen:
+            continue
+        seen.add(axis)
+        merged.append(dict(item))
+    return merged
 
 
 def _from_scratch_campaign_summary_markdown(state: dict[str, Any]) -> str:
@@ -6738,6 +6825,21 @@ def _from_scratch_campaign_summary_markdown(state: dict[str, Any]) -> str:
         lines.append(f"- Iteration {item.get('iteration')}: {', '.join(item.get('generated_followups') or []) or 'no follow-up'}")
         if item.get("area_improvement") is not None:
             lines.append(f"  Area improvement: {item.get('area_improvement')}")
+        for dominated in item.get("dominated_directions") or []:
+            lines.append(
+                f"  Dominated: {dominated.get('candidate')} ({dominated.get('reason')}, delta {dominated.get('area_delta_to_current_best')})"
+            )
+    if state.get("direction_states"):
+        lines.extend(["", "## Direction States"])
+        for direction_id, direction_state in sorted(dict(state.get("direction_states") or {}).items()):
+            lines.append(
+                f"- {direction_id}: {direction_state.get('status')} "
+                f"(closed={direction_state.get('closed')}, candidate={direction_state.get('candidate')})"
+            )
+    if state.get("recommended_next_axes"):
+        lines.extend(["", "## Recommended Next Axes"])
+        for item in state.get("recommended_next_axes") or []:
+            lines.append(f"- {item.get('axis')} (runnable={item.get('runnable')}): {item.get('reason')}")
     return "\n".join(lines) + "\n"
 
 

@@ -105,3 +105,48 @@ def test_from_scratch_frontier_skips_duplicates_and_closed_directions():
     assert closed_result["stop_reason"] == "no_runnable_followups"
     assert duplicate_result["followups"] == []
     assert duplicate_result["stop_reason"] == "no_runnable_followups"
+
+
+def test_from_scratch_frontier_recommends_next_axes_for_dominated_mode_split():
+    decisions = {
+        "decisions": [
+            {
+                "candidate": "from_scratch_aes_true_single_sbox_mode_split_core",
+                "direction_id": "from_scratch_sbox_true_single_mode_split",
+                "decision": "record_evidence_candidate_not_better",
+                "reason": "does_not_beat_current_no_bram_best",
+                "area_delta_to_current_best": 15,
+            }
+        ]
+    }
+
+    result = generate_from_scratch_followups(
+        decisions,
+        existing_candidates={"from_scratch_aes_true_single_sbox_mode_split_core"},
+        already_run={"from_scratch_aes_true_single_sbox_mode_split_core"},
+        direction_state={},
+        max_followups=2,
+    )
+
+    assert result["followups"] == []
+    assert result["stop_reason"] == "no_runnable_followups"
+    assert result["dominated_directions"] == [
+        {
+            "direction_id": "from_scratch_sbox_true_single_mode_split",
+            "candidate": "from_scratch_aes_true_single_sbox_mode_split_core",
+            "reason": "does_not_beat_current_no_bram_best",
+            "area_delta_to_current_best": 15,
+        }
+    ]
+    assert result["recommended_next_axes"] == [
+        {
+            "axis": "from_scratch_composite_field_sbox",
+            "reason": "mode-split LUT decode was dominated; try algorithmic S-box logic instead of table-shape sweeps",
+            "runnable": False,
+        },
+        {
+            "axis": "from_scratch_key_schedule_register_prune",
+            "reason": "mode-split did not reduce LUT; migrate proven register-prune pressure to the from-scratch key schedule",
+            "runnable": False,
+        },
+    ]

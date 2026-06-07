@@ -7,7 +7,7 @@ FROM_SCRATCH_TRANSITIONS: dict[str, dict[str, Any]] = {
     "from_scratch_aes_true_single_sbox_mode_core": {
         "name": "from_scratch_aes_true_single_sbox_mode_split_core",
         "kind": "from_scratch_aes_true_single_sbox_mode_split_core",
-        "direction_id": "from_scratch_sbox_true_single_mode",
+        "direction_id": "from_scratch_sbox_true_single_mode_split",
         "candidate_tier": "architecture",
         "optimization_type": "algorithmic_local_sweep",
         "algorithmic_frontier": "from_scratch_aes",
@@ -31,9 +31,20 @@ def generate_from_scratch_followups(
 ) -> dict[str, Any]:
     followups: list[dict[str, Any]] = []
     skipped: list[dict[str, str]] = []
+    dominated_directions: list[dict[str, Any]] = []
     closed = _closed_directions(direction_state)
 
     for decision in decisions.get("decisions", []):
+        if _is_dominated_mode_split(decision):
+            dominated_directions.append(
+                {
+                    "direction_id": str(decision.get("direction_id") or "from_scratch_sbox_true_single_mode_split"),
+                    "candidate": str(decision.get("candidate") or ""),
+                    "reason": str(decision.get("reason") or ""),
+                    "area_delta_to_current_best": decision.get("area_delta_to_current_best"),
+                }
+            )
+            continue
         if len(followups) >= max(0, max_followups):
             break
         if decision.get("decision") != "promote_new_winner_and_generate_local_sweep":
@@ -44,7 +55,8 @@ def generate_from_scratch_followups(
             skipped.append({"candidate": candidate, "reason": "no_known_from_scratch_transition"})
             continue
         direction_id = str(transition.get("direction_id") or decision.get("direction_id") or "")
-        if direction_id in closed:
+        parent_direction_id = str(decision.get("direction_id") or "")
+        if direction_id in closed or parent_direction_id in closed:
             skipped.append({"candidate": candidate, "reason": "direction_closed"})
             continue
         followup_name = str(transition["name"])
@@ -56,6 +68,8 @@ def generate_from_scratch_followups(
     return {
         "followups": followups,
         "skipped": skipped,
+        "dominated_directions": dominated_directions,
+        "recommended_next_axes": _recommended_next_axes(dominated_directions),
         "stop_reason": "generated_followups" if followups else "no_runnable_followups",
     }
 
@@ -77,3 +91,27 @@ def _transition_for_candidate(candidate: str) -> dict[str, Any] | None:
     if candidate.startswith("controller_"):
         return FROM_SCRATCH_TRANSITIONS.get(candidate[len("controller_") :])
     return None
+
+
+def _is_dominated_mode_split(decision: dict[str, Any]) -> bool:
+    return (
+        str(decision.get("candidate") or "").endswith("from_scratch_aes_true_single_sbox_mode_split_core")
+        and decision.get("decision") == "record_evidence_candidate_not_better"
+    )
+
+
+def _recommended_next_axes(dominated_directions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if not any(item.get("direction_id") == "from_scratch_sbox_true_single_mode_split" for item in dominated_directions):
+        return []
+    return [
+        {
+            "axis": "from_scratch_composite_field_sbox",
+            "reason": "mode-split LUT decode was dominated; try algorithmic S-box logic instead of table-shape sweeps",
+            "runnable": False,
+        },
+        {
+            "axis": "from_scratch_key_schedule_register_prune",
+            "reason": "mode-split did not reduce LUT; migrate proven register-prune pressure to the from-scratch key schedule",
+            "runnable": False,
+        },
+    ]

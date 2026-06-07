@@ -1076,6 +1076,57 @@ def test_auto_advance_decision_promotes_from_scratch_winner_to_concrete_followup
     assert followup["resource_backend"] == "split_decode_lutrom"
 
 
+def test_auto_advance_decision_uses_current_campaign_best_before_baseline():
+    queue = {
+        "queued": [
+            {
+                "name": "from_scratch_aes_true_single_sbox_mode_split_core",
+                "direction_id": "from_scratch_sbox_true_single_mode",
+                "candidate_tier": "architecture",
+            }
+        ]
+    }
+    candidate_results = [
+        {
+            "name": "from_scratch_aes_true_single_sbox_mode_split_core",
+            "passed": True,
+            "implementation": {"passed": True},
+        }
+    ]
+    implementation_summary = {
+        "ranked": [
+            {
+                "name": "from_scratch_aes_true_single_sbox_mode_split_core",
+                "metrics": {"lut": 1314, "ff": 604, "bram": 0, "ppa_evidence_level": "ooc_implementation"},
+                "beats_baseline": {"area_cost": {"delta": -1833}},
+            }
+        ]
+    }
+    current_campaign_ledger = {
+        "best_by_resource_mode": {
+            "no_bram": {
+                "name": "controller_from_scratch_aes_true_single_sbox_mode_core",
+                "metrics": {"lut": 1299, "ff": 604, "bram": 0, "ppa_evidence_level": "ooc_implementation"},
+            }
+        }
+    }
+
+    decisions = aes_agent._auto_advance_decisions(
+        queue,
+        candidate_results,
+        implementation_summary,
+        prior_ledger={},
+        current_campaign_ledger=current_campaign_ledger,
+    )
+
+    decision = decisions["decisions"][0]
+    assert decision["decision"] == "record_evidence_candidate_not_better"
+    assert decision["reason"] == "does_not_beat_current_no_bram_best"
+    assert decision["current_best_name"] == "controller_from_scratch_aes_true_single_sbox_mode_core"
+    assert decision["area_delta_to_current_best"] == 15
+    assert decision["follow_up_candidates"] == []
+
+
 def test_direction_state_closes_direction_after_two_functional_mismatches():
     decisions = {
         "decisions": [
@@ -1306,6 +1357,10 @@ def test_aes_agent_runs_implementation_on_top_k_candidates(tmp_path):
     config_text = config_text.replace(
         "clock_period_ns: 10.0",
         "clock_period_ns: 10.0\n    implementation:\n      enabled: true\n      top_k: 1",
+    )
+    config_text = config_text.replace(
+        "  max_repair_rounds: 2",
+        "  max_repair_rounds: 2\n  convergence_patience: 1",
     )
     config_path.write_text(config_text, encoding="utf-8")
     config = load_project_config(config_path)
@@ -2155,6 +2210,10 @@ def test_from_scratch_campaign_runs_generated_followup_without_user_continue(tmp
         "clock_period_ns: 10.0",
         "clock_period_ns: 10.0\n    implementation:\n      enabled: true\n      top_k: 1",
     )
+    config_text = config_text.replace(
+        "  max_repair_rounds: 2",
+        "  max_repair_rounds: 2\n  convergence_patience: 1",
+    )
     config_text = config_text + """
 automation:
   mode: full_auto
@@ -2215,7 +2274,7 @@ automation:
         lut_by_name = {
             "baseline": 2500,
             "controller_from_scratch_aes_true_single_sbox_mode_core": 1299,
-            "from_scratch_aes_true_single_sbox_mode_split_core": 1290,
+            "from_scratch_aes_true_single_sbox_mode_split_core": 1314,
         }
         lut = lut_by_name[candidate_dir.name]
         ff = 604 if candidate_dir.name != "baseline" else 900
@@ -2247,10 +2306,19 @@ automation:
     assert (run_dir / "candidates" / "from_scratch_aes_true_single_sbox_mode_split_core" / "rtl" / "aes_top.v").exists()
     assert campaign_state["generated_followups"] == ["from_scratch_aes_true_single_sbox_mode_split_core"]
     assert campaign_state["iterations"][0]["generated_followups"] == ["from_scratch_aes_true_single_sbox_mode_split_core"]
-    assert campaign_state["stop_reason"] in {"no_runnable_followups", "converged_no_area_improvement"}
+    assert campaign_state["stop_reason"] == "converged_no_area_improvement"
+    assert campaign_state["direction_states"]["from_scratch_sbox_true_single_mode_split"]["status"] == "dominated"
+    assert campaign_state["direction_states"]["from_scratch_sbox_true_single_mode_split"]["closed"] is True
+    assert campaign_state["recommended_next_axes"][0]["axis"] == "from_scratch_composite_field_sbox"
+    assert campaign_state["recommended_next_axes"][0]["runnable"] is False
     assert any(item["name"] == "from_scratch_aes_true_single_sbox_mode_split_core" for item in implementation_summary["ranked"])
+    decisions = json.loads((run_dir / "auto_advance_decisions.json").read_text(encoding="utf-8"))
+    assert decisions["decisions"][0]["decision"] == "record_evidence_candidate_not_better"
+    assert decisions["decisions"][0]["current_best_name"] == "controller_from_scratch_aes_true_single_sbox_mode_core"
     summary_text = (run_dir / "from_scratch_campaign_summary.md").read_text(encoding="utf-8")
     assert "from_scratch_aes_true_single_sbox_mode_split_core" in summary_text
+    assert "dominated" in summary_text
+    assert "from_scratch_composite_field_sbox" in summary_text
     assert "Stop reason" in summary_text
 
 

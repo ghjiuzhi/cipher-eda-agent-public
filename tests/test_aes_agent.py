@@ -11,6 +11,7 @@ from icer_agent.from_scratch_aes import (
     aes128_decrypt_block,
     aes128_encrypt_block,
     render_from_scratch_aes_keyseq_top,
+    render_from_scratch_aes_composite_field_sbox_top,
     render_from_scratch_aes_rolling_byteserial_top,
     render_from_scratch_aes_rolling_key_top,
     render_from_scratch_aes_single_sbox_colserial_top,
@@ -418,6 +419,21 @@ def test_from_scratch_true_single_sbox_mode_split_rtl_uses_one_split_lookup_port
     assert "round_key [0:10]" not in rtl
 
 
+def test_from_scratch_composite_field_sbox_rtl_uses_logic_backend():
+    rtl = render_from_scratch_aes_composite_field_sbox_top(top_module="aes_top")
+
+    assert "composite-field logic S-box" in rtl
+    assert "function [7:0] aes_composite_sbox" in rtl
+    assert "function [7:0] aes_gf_inv8" in rtl
+    assert "function [7:0] aes_mode_sbox" not in rtl
+    assert "case ({inv, b})" not in rtl
+    assert "function [7:0] aes_inv_sbox" not in rtl
+    assert "function [7:0] aes_sbox" not in rtl
+    assert "assign sbox_lookup_out = sbox_byte8(sbox_lookup_in, sbox_lookup_inv);" in rtl
+    assert rtl.count("sbox_byte8(") == 1
+    assert "round_key [0:10]" not in rtl
+
+
 def test_from_scratch_single_sbox_mode_rtl_uses_one_mode_addressed_sbox_table():
     rtl = render_from_scratch_aes_single_sbox_mode_top(top_module="aes_top")
 
@@ -683,6 +699,28 @@ def test_from_scratch_true_single_sbox_mode_candidate_replaces_baseline_rtl_with
     assert "aes_mode_sbox" in generated
     assert "function [7:0] aes_inv_sbox" not in generated
     assert "Candidate kind: from_scratch_aes_true_single_sbox_mode_core" in (candidate_dir / "architecture_plan.md").read_text(encoding="utf-8")
+
+
+def test_from_scratch_composite_field_candidate_replaces_baseline_rtl_with_generated_core(tmp_path):
+    candidate_dir = tmp_path / "candidate"
+    rtl_dir = candidate_dir / "rtl"
+    rtl_dir.mkdir(parents=True)
+    (rtl_dir / "aes_top.v").write_text("module aes_top; baseline_marker u(); endmodule\n", encoding="utf-8")
+
+    spec = CandidateSpec(
+        name="from_scratch_aes_composite_field_sbox_core",
+        kind="from_scratch_aes_composite_field_sbox_core",
+        tier="architecture",
+        direction_id="from_scratch_composite_field_sbox",
+    )
+
+    config = load_project_config(_make_project(tmp_path))
+    assert aes_agent._apply_controller_candidate_strategy(candidate_dir, spec=spec, config=config)
+    generated = (rtl_dir / "aes_top.v").read_text(encoding="utf-8")
+    assert "baseline_marker" not in generated
+    assert "aes_composite_sbox" in generated
+    assert "function [7:0] aes_mode_sbox" not in generated
+    assert "Candidate kind: from_scratch_aes_composite_field_sbox_core" in (candidate_dir / "architecture_plan.md").read_text(encoding="utf-8")
 
 
 def test_from_scratch_single_sbox_mode_candidate_replaces_baseline_rtl_with_generated_core(tmp_path):
@@ -1127,6 +1165,48 @@ def test_auto_advance_decision_uses_current_campaign_best_before_baseline():
     assert decision["current_best_name"] == "controller_from_scratch_aes_true_single_sbox_mode_core"
     assert decision["area_delta_to_current_best"] == 15
     assert decision["follow_up_candidates"] == []
+
+
+def test_auto_advance_decision_records_implementation_rejected_by_hard_constraints():
+    queue = {
+        "queued": [
+            {
+                "name": "from_scratch_aes_composite_field_sbox_core",
+                "direction_id": "from_scratch_composite_field_sbox",
+                "candidate_tier": "architecture",
+            }
+        ]
+    }
+    candidate_results = [
+        {
+            "name": "from_scratch_aes_composite_field_sbox_core",
+            "passed": True,
+            "implementation": {"passed": True},
+        }
+    ]
+    implementation_summary = {
+        "ranked": [],
+        "rejected": [
+            {
+                "name": "from_scratch_aes_composite_field_sbox_core",
+                "metrics": {
+                    "lut": 2650,
+                    "ff": 607,
+                    "bram": 0,
+                    "wns_ns": -19.886,
+                    "ppa_evidence_level": "ooc_implementation",
+                },
+            }
+        ],
+    }
+
+    decisions = aes_agent._auto_advance_decisions(queue, candidate_results, implementation_summary)
+
+    decision = decisions["decisions"][0]
+    assert decision["decision"] == "record_evidence_candidate_not_better"
+    assert decision["reason"] == "implementation_rejected_by_hard_constraints"
+    assert decision["implementation_passed"] is True
+    assert decision["ppa_evidence_level"] == "ooc_implementation"
 
 
 def test_direction_state_closes_direction_after_two_functional_mismatches():
@@ -2277,6 +2357,7 @@ automation:
             "baseline": 2500,
             "controller_from_scratch_aes_true_single_sbox_mode_core": 1299,
             "from_scratch_aes_true_single_sbox_mode_split_core": 1314,
+            "from_scratch_aes_composite_field_sbox_core": 1260,
         }
         lut = lut_by_name[candidate_dir.name]
         ff = 604 if candidate_dir.name != "baseline" else 900
@@ -2305,26 +2386,32 @@ automation:
     assert "from_scratch_aes_true_single_sbox_mode_split_core" in sim_calls
     assert "from_scratch_aes_true_single_sbox_mode_split_core" in synth_calls
     assert "from_scratch_aes_true_single_sbox_mode_split_core" in impl_calls
+    assert "from_scratch_aes_composite_field_sbox_core" in sim_calls
+    assert "from_scratch_aes_composite_field_sbox_core" in synth_calls
+    assert "from_scratch_aes_composite_field_sbox_core" in impl_calls
     assert (run_dir / "candidates" / "from_scratch_aes_true_single_sbox_mode_split_core" / "rtl" / "aes_top.v").exists()
-    assert campaign_state["generated_followups"] == ["from_scratch_aes_true_single_sbox_mode_split_core"]
+    assert (run_dir / "candidates" / "from_scratch_aes_composite_field_sbox_core" / "rtl" / "aes_top.v").exists()
+    assert campaign_state["generated_followups"] == [
+        "from_scratch_aes_true_single_sbox_mode_split_core",
+        "from_scratch_aes_composite_field_sbox_core",
+    ]
     assert campaign_state["iterations"][0]["generated_followups"] == ["from_scratch_aes_true_single_sbox_mode_split_core"]
-    assert campaign_state["stop_reason"] == "converged_no_area_improvement"
+    assert campaign_state["iterations"][1]["generated_followups"] == ["from_scratch_aes_composite_field_sbox_core"]
+    assert campaign_state["stop_reason"] == "no_runnable_followups"
     assert campaign_state["direction_states"]["from_scratch_sbox_true_single_mode_split"]["status"] == "dominated"
     assert campaign_state["direction_states"]["from_scratch_sbox_true_single_mode_split"]["closed"] is True
-    assert campaign_state["recommended_next_axes"][0]["axis"] == "from_scratch_composite_field_sbox"
+    assert campaign_state["recommended_next_axes"][0]["axis"] == "from_scratch_key_schedule_register_prune"
     assert campaign_state["recommended_next_axes"][0]["runnable"] is False
-    assert campaign_state["recommended_next_axes"][0]["missing_generator_kind"] == "from_scratch_aes_composite_field_sbox_core"
-    assert "from_scratch_aes_true_single_sbox_mode_core" in campaign_state["recommended_next_axes"][0]["nearest_existing_generators"]
     assert any(item["name"] == "from_scratch_aes_true_single_sbox_mode_split_core" for item in implementation_summary["ranked"])
+    assert any(item["name"] == "from_scratch_aes_composite_field_sbox_core" for item in implementation_summary["ranked"])
     decisions = json.loads((run_dir / "auto_advance_decisions.json").read_text(encoding="utf-8"))
-    assert decisions["decisions"][0]["decision"] == "record_evidence_candidate_not_better"
-    assert decisions["decisions"][0]["current_best_name"] == "controller_from_scratch_aes_true_single_sbox_mode_core"
+    assert decisions["decisions"][0]["candidate"] == "from_scratch_aes_composite_field_sbox_core"
+    assert decisions["decisions"][0]["decision"] == "promote_new_winner_and_generate_local_sweep"
     summary_text = (run_dir / "from_scratch_campaign_summary.md").read_text(encoding="utf-8")
     assert "from_scratch_aes_true_single_sbox_mode_split_core" in summary_text
+    assert "from_scratch_aes_composite_field_sbox_core" in summary_text
     assert "dominated" in summary_text
-    assert "from_scratch_composite_field_sbox" in summary_text
-    assert "missing generator: from_scratch_aes_composite_field_sbox_core" in summary_text
-    assert "nearest existing: from_scratch_aes_true_single_sbox_mode_core" in summary_text
+    assert "from_scratch_key_schedule_register_prune" in summary_text
     assert "Stop reason" in summary_text
 
 
@@ -2348,6 +2435,12 @@ def test_from_scratch_priority_auto_directions_follow_runnable_registry():
 
 def test_from_scratch_generator_map_matches_runnable_registry():
     assert aes_agent.implemented_from_scratch_candidate_kinds() == runnable_from_scratch_kinds()
+
+
+def test_default_candidate_metadata_keeps_runnable_from_scratch_as_architecture():
+    metadata = aes_agent._default_candidate_metadata("from_scratch_aes_composite_field_sbox_core")
+
+    assert metadata["candidate_tier"] == "architecture"
 
 
 def test_from_scratch_decision_followup_uses_shared_transition_builder():

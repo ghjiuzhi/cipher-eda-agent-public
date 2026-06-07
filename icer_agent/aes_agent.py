@@ -14,6 +14,7 @@ from typing import Any, Callable
 from .artifact_checks import validate_verilog_module
 from .candidates import CandidateSpec
 from .from_scratch_aes import (
+    render_from_scratch_aes_composite_field_sbox_top,
     render_from_scratch_aes_keyseq_top,
     render_from_scratch_aes_rolling_byteserial_top,
     render_from_scratch_aes_rolling_key_top,
@@ -683,7 +684,7 @@ class AESAgentController:
                 existing_candidates=existing_candidates,
                 already_run={str(item.get("name")) for item in candidate_results if item.get("name")},
                 direction_state=_direction_state_from_decisions(decisions),
-                max_followups=0,
+                max_followups=self.config.agent.max_followups_per_iteration,
             )
             iteration_record["dominated_directions"] = post_frontier.get("dominated_directions", [])
             _record_campaign_dominated_directions(state, list(post_frontier.get("dominated_directions") or []))
@@ -699,7 +700,8 @@ class AESAgentController:
                 no_improvement_count += 1
             else:
                 no_improvement_count = 0
-            if no_improvement_count >= self.config.agent.convergence_patience:
+            pending_followups = list(post_frontier.get("followups") or [])
+            if no_improvement_count >= self.config.agent.convergence_patience and not pending_followups:
                 state["stop_reason"] = "converged_no_area_improvement"
                 break
         else:
@@ -4648,6 +4650,32 @@ def _apply_from_scratch_aes_true_single_sbox_mode_split_core(candidate_dir: Path
     return True
 
 
+def _apply_from_scratch_aes_composite_field_sbox_core(candidate_dir: Path, *, top_module: str) -> bool:
+    rtl_dir = candidate_dir / "rtl"
+    rtl_dir.mkdir(parents=True, exist_ok=True)
+    for path in sorted(rtl_dir.glob("*.v")):
+        path.unlink()
+    _write(rtl_dir / f"{top_module}.v", render_from_scratch_aes_composite_field_sbox_top(top_module=top_module))
+    _write(
+        candidate_dir / "architecture_plan.md",
+        "\n".join(
+            [
+                "# From-Scratch AES Composite-Field S-box Candidate",
+                "",
+                "Candidate kind: from_scratch_aes_composite_field_sbox_core",
+                "",
+                "This candidate is generated from the AES-128 algorithm rather than from baseline RTL modules.",
+                "It preserves the aes_top port contract and uses baseline-compatible delayed start sampling.",
+                "It keeps the explicit one-port S-box lookup structure, but replaces the mode-addressed LUT/table decode with GF inverse plus affine logic.",
+                "",
+                "Factors: from_scratch_round_core, from_scratch_key_schedule_single_sbox, from_scratch_composite_field_sbox, from_scratch_control_fsm.",
+            ]
+        )
+        + "\n",
+    )
+    return True
+
+
 def _apply_from_scratch_aes_single_sbox_mode_core(candidate_dir: Path, *, top_module: str) -> bool:
     rtl_dir = candidate_dir / "rtl"
     rtl_dir.mkdir(parents=True, exist_ok=True)
@@ -4714,6 +4742,7 @@ def _from_scratch_generator_map() -> dict[str, Callable[..., bool]]:
         "from_scratch_aes_true_single_sbox_core": _apply_from_scratch_aes_true_single_sbox_core,
         "from_scratch_aes_true_single_sbox_mode_core": _apply_from_scratch_aes_true_single_sbox_mode_core,
         "from_scratch_aes_true_single_sbox_mode_split_core": _apply_from_scratch_aes_true_single_sbox_mode_split_core,
+        "from_scratch_aes_composite_field_sbox_core": _apply_from_scratch_aes_composite_field_sbox_core,
         "from_scratch_aes_single_sbox_mode_core": _apply_from_scratch_aes_single_sbox_mode_core,
         "from_scratch_aes_single_sbox_mode_split_core": _apply_from_scratch_aes_single_sbox_mode_split_core,
     }
@@ -6591,6 +6620,7 @@ def _auto_advance_decisions(
 ) -> dict[str, Any]:
     comparison_ledger = _merge_best_by_resource_mode(prior_ledger, current_campaign_ledger)
     ranked_by_name = {str(item.get("name")): item for item in implementation_summary.get("ranked", [])}
+    rejected_by_name = {str(item.get("name")): item for item in implementation_summary.get("rejected", [])}
     results_by_name = {str(item.get("name")): item for item in candidate_results}
     baseline = next((item for item in implementation_summary.get("ranked", []) if item.get("name") == "baseline"), None)
     baseline_bram = float(dict((baseline or {}).get("metrics") or {}).get("bram", 0.0))
@@ -6599,6 +6629,7 @@ def _auto_advance_decisions(
         name = str(item.get("name"))
         result = results_by_name.get(name, {})
         ranked = ranked_by_name.get(name)
+        rejected = rejected_by_name.get(name)
         implementation = dict(result.get("implementation") or {})
         current_best_name = ""
         current_best_area = None
@@ -6630,6 +6661,9 @@ def _auto_advance_decisions(
                 if action == "promote_new_winner_and_generate_local_sweep":
                     reason = "beats_baseline_no_prior_best"
                     follow_up_candidates = _local_sweep_candidates_for_direction(item, ranked)
+        elif implementation and implementation.get("passed") and rejected:
+            action = "record_evidence_candidate_not_better"
+            reason = "implementation_rejected_by_hard_constraints"
         elif implementation:
             action = "abandon_candidate"
             reason = result.get("failure_class") or "implementation_failed"
@@ -6661,7 +6695,7 @@ def _auto_advance_decisions(
                 "decision": action,
                 "reason": reason,
                 "implementation_passed": bool(implementation.get("passed")) if implementation else False,
-                "ppa_evidence_level": dict(ranked.get("metrics") or {}).get("ppa_evidence_level") if ranked else "",
+                "ppa_evidence_level": dict((ranked or rejected or {}).get("metrics") or {}).get("ppa_evidence_level") if (ranked or rejected) else "",
                 "current_best_name": current_best_name,
                 "current_best_area": current_best_area,
                 "area_delta_to_current_best": area_delta_to_current_best,
@@ -6918,10 +6952,13 @@ def _direction_state_from_decisions(decisions: dict[str, Any], *, close_threshol
 
 
 def _default_candidate_metadata(name: str) -> dict[str, Any]:
+    normalized_name = name.removeprefix("controller_")
     if name == "baseline":
         tier = "baseline"
     elif "clock" in name or "strategy" in name:
         tier = "tool_constraint"
+    elif normalized_name in runnable_from_scratch_kinds():
+        tier = "architecture"
     elif (
         "min_area_bram_serial_core" in name
         or "byte_serial_aes_core" in name

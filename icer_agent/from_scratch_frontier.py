@@ -12,6 +12,13 @@ FROM_SCRATCH_TRANSITIONS: dict[str, dict[str, Any]] = {
         "direction_id": "from_scratch_sbox_true_single_mode_split",
         "candidate_tier": "architecture",
         "optimization_type": "algorithmic_local_sweep",
+    },
+    "from_scratch_aes_true_single_sbox_mode_split_core": {
+        "name": "from_scratch_aes_composite_field_sbox_core",
+        "kind": "from_scratch_aes_composite_field_sbox_core",
+        "direction_id": "from_scratch_composite_field_sbox",
+        "candidate_tier": "architecture",
+        "optimization_type": "algorithmic_architecture_axis",
     }
 }
 
@@ -39,30 +46,31 @@ def generate_from_scratch_followups(
                     "area_delta_to_current_best": decision.get("area_delta_to_current_best"),
                 }
             )
+            if len(followups) < max(0, max_followups):
+                _append_transition_followup(
+                    followups,
+                    skipped,
+                    candidate=str(decision.get("candidate") or ""),
+                    decision=decision,
+                    existing_candidates=existing_candidates,
+                    already_run=already_run,
+                    closed=closed,
+                )
             continue
         if len(followups) >= max(0, max_followups):
             break
         if decision.get("decision") != "promote_new_winner_and_generate_local_sweep":
             continue
         candidate = str(decision.get("candidate") or "")
-        transition = _transition_for_candidate(candidate)
-        if not transition:
-            skipped.append({"candidate": candidate, "reason": "no_known_from_scratch_transition"})
-            continue
-        followup = transition_followup_candidate(transition)
-        if followup is None:
-            skipped.append({"candidate": candidate, "reason": "missing_rtl_generator"})
-            continue
-        direction_id = str(transition.get("direction_id") or decision.get("direction_id") or "")
-        parent_direction_id = str(decision.get("direction_id") or "")
-        if direction_id in closed or parent_direction_id in closed:
-            skipped.append({"candidate": candidate, "reason": "direction_closed"})
-            continue
-        followup_name = str(transition["name"])
-        if followup_name in existing_candidates or followup_name in already_run:
-            skipped.append({"candidate": candidate, "reason": "followup_already_exists"})
-            continue
-        followups.append(followup)
+        _append_transition_followup(
+            followups,
+            skipped,
+            candidate=candidate,
+            decision=decision,
+            existing_candidates=existing_candidates,
+            already_run=already_run,
+            closed=closed,
+        )
 
     return {
         "followups": followups,
@@ -92,6 +100,36 @@ def _transition_for_candidate(candidate: str) -> dict[str, Any] | None:
     return None
 
 
+def _append_transition_followup(
+    followups: list[dict[str, Any]],
+    skipped: list[dict[str, str]],
+    *,
+    candidate: str,
+    decision: dict[str, Any],
+    existing_candidates: set[str],
+    already_run: set[str],
+    closed: set[str],
+) -> None:
+    transition = _transition_for_candidate(candidate)
+    if not transition:
+        skipped.append({"candidate": candidate, "reason": "no_known_from_scratch_transition"})
+        return
+    followup = transition_followup_candidate(transition)
+    if followup is None:
+        skipped.append({"candidate": candidate, "reason": "missing_rtl_generator"})
+        return
+    direction_id = str(transition.get("direction_id") or decision.get("direction_id") or "")
+    parent_direction_id = str(decision.get("direction_id") or "")
+    if direction_id in closed or parent_direction_id in closed:
+        skipped.append({"candidate": candidate, "reason": "direction_closed"})
+        return
+    followup_name = str(transition["name"])
+    if followup_name in existing_candidates or followup_name in already_run:
+        skipped.append({"candidate": candidate, "reason": "followup_already_exists"})
+        return
+    followups.append(followup)
+
+
 def transition_followup_candidate(
     transition: dict[str, Any],
     *,
@@ -118,8 +156,6 @@ def _is_dominated_mode_split(decision: dict[str, Any]) -> bool:
 def _recommended_next_axes(dominated_directions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     if not any(item.get("direction_id") == "from_scratch_sbox_true_single_mode_split" for item in dominated_directions):
         return []
-    composite_field = recommended_axis_capability("from_scratch_composite_field_sbox")
-    composite_field["reason"] = "mode-split LUT decode was dominated; try algorithmic S-box logic instead of table-shape sweeps"
     register_prune = recommended_axis_capability("from_scratch_key_schedule_register_prune")
     register_prune["reason"] = "mode-split did not reduce LUT; migrate proven register-prune pressure to the from-scratch key schedule"
-    return [composite_field, register_prune]
+    return [register_prune]

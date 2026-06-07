@@ -42,7 +42,7 @@ def test_from_scratch_runnable_registry_is_candidate_tier_source_of_truth():
     runnable = runnable_from_scratch_kinds()
 
     assert "from_scratch_aes_true_single_sbox_mode_core" in runnable
-    assert "from_scratch_aes_composite_field_sbox_core" not in runnable
+    assert "from_scratch_aes_composite_field_sbox_core" in runnable
     assert all(_default_tier(kind) == "architecture" for kind in runnable)
     assert all(candidate_capability(kind)["runnable"] is True for kind in runnable)
 
@@ -61,12 +61,23 @@ def test_from_scratch_capability_registry_marks_existing_generators_runnable():
 
 
 def test_from_scratch_capability_registry_describes_non_runnable_research_axis():
-    capability = recommended_axis_capability("from_scratch_composite_field_sbox")
+    capability = recommended_axis_capability("from_scratch_key_schedule_register_prune")
 
     assert capability["runnable"] is False
-    assert capability["missing_generator_kind"] == "from_scratch_aes_composite_field_sbox_core"
-    assert "from_scratch_aes_true_single_sbox_mode_core" in capability["nearest_existing_generators"]
+    assert capability["missing_generator_kind"] == "from_scratch_aes_true_single_sbox_mode_rolling_prune_core"
+    assert "from_scratch_aes_rolling_key_core" in capability["nearest_existing_generators"]
     assert capability["algorithmic_frontier"] == "from_scratch_aes"
+
+
+def test_from_scratch_capability_registry_marks_composite_field_axis_runnable():
+    axis = recommended_axis_capability("from_scratch_composite_field_sbox")
+    candidate = candidate_capability("from_scratch_aes_composite_field_sbox_core")
+
+    assert axis["runnable"] is True
+    assert axis["candidate_kind"] == "from_scratch_aes_composite_field_sbox_core"
+    assert candidate["runnable"] is True
+    assert candidate["resource_backend"] == "composite_field_logic"
+    assert candidate["sbox_ports"] == 1
 
 
 def test_from_scratch_frontier_generates_concrete_mode_split_followup():
@@ -196,8 +207,11 @@ def test_from_scratch_frontier_recommends_next_axes_for_dominated_mode_split():
         max_followups=2,
     )
 
-    assert result["followups"] == []
-    assert result["stop_reason"] == "no_runnable_followups"
+    assert [item["name"] for item in result["followups"]] == ["from_scratch_aes_composite_field_sbox_core"]
+    assert result["followups"][0]["kind"] == "from_scratch_aes_composite_field_sbox_core"
+    assert result["followups"][0]["direction_id"] == "from_scratch_composite_field_sbox"
+    assert result["followups"][0]["resource_backend"] == "composite_field_logic"
+    assert result["stop_reason"] == "generated_followups"
     assert result["dominated_directions"] == [
         {
             "direction_id": "from_scratch_sbox_true_single_mode_split",
@@ -207,17 +221,6 @@ def test_from_scratch_frontier_recommends_next_axes_for_dominated_mode_split():
         }
     ]
     assert result["recommended_next_axes"] == [
-        {
-            "axis": "from_scratch_composite_field_sbox",
-            "reason": "mode-split LUT decode was dominated; try algorithmic S-box logic instead of table-shape sweeps",
-            "algorithmic_frontier": "from_scratch_aes",
-            "runnable": False,
-            "missing_generator_kind": "from_scratch_aes_composite_field_sbox_core",
-            "nearest_existing_generators": [
-                "from_scratch_aes_true_single_sbox_mode_core",
-                "from_scratch_aes_true_single_sbox_core",
-            ],
-        },
         {
             "axis": "from_scratch_key_schedule_register_prune",
             "reason": "mode-split did not reduce LUT; migrate proven register-prune pressure to the from-scratch key schedule",

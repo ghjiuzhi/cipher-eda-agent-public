@@ -100,6 +100,14 @@ FROM_SCRATCH_CANDIDATE_CAPABILITIES: dict[str, dict[str, Any]] = {
         "mixcolumns_mode": "round_parallel",
         "resource_backend": "split_decode_lutrom",
     },
+    "from_scratch_aes_composite_field_sbox_core": {
+        "algorithmic_frontier": "from_scratch_aes",
+        "microarchitecture_family": "true_single_sbox",
+        "sbox_ports": 1,
+        "key_schedule_mode": "shared_single_sbox",
+        "mixcolumns_mode": "round_parallel",
+        "resource_backend": "composite_field_logic",
+    },
     "from_scratch_aes_single_sbox_mode_core": {
         "algorithmic_frontier": "from_scratch_aes",
         "microarchitecture_family": "single_sbox",
@@ -122,8 +130,8 @@ FROM_SCRATCH_CANDIDATE_CAPABILITIES: dict[str, dict[str, Any]] = {
 FROM_SCRATCH_AXIS_CAPABILITIES: dict[str, dict[str, Any]] = {
     "from_scratch_composite_field_sbox": {
         "algorithmic_frontier": "from_scratch_aes",
-        "runnable": False,
-        "missing_generator_kind": "from_scratch_aes_composite_field_sbox_core",
+        "runnable": True,
+        "candidate_kind": "from_scratch_aes_composite_field_sbox_core",
         "nearest_existing_generators": [
             "from_scratch_aes_true_single_sbox_mode_core",
             "from_scratch_aes_true_single_sbox_core",

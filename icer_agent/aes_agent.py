@@ -29,7 +29,7 @@ from .from_scratch_aes import (
     render_from_scratch_aes_top,
     render_from_scratch_aes_wordserial_top,
 )
-from .from_scratch_capabilities import runnable_from_scratch_kinds
+from .from_scratch_capabilities import candidate_capability, runnable_from_scratch_kinds
 from .from_scratch_frontier import FROM_SCRATCH_TRANSITIONS, generate_from_scratch_followups
 from .llm import LLMProvider
 from .passport import DesignPassport
@@ -6685,7 +6685,8 @@ def _local_sweep_candidates_for_direction(queue_item: dict[str, Any], ranked_ite
     if transition is None and base_name.startswith("controller_"):
         transition = FROM_SCRATCH_TRANSITIONS.get(base_name[len("controller_") :])
     if transition:
-        followup = dict(transition)
+        followup = dict(candidate_capability(str(transition.get("kind") or transition.get("name") or "")))
+        followup.update(dict(transition))
         followup["seed_lut"] = metrics.get("lut")
         followup["seed_ff"] = metrics.get("ff")
         followup["seed_bram"] = metrics.get("bram", 0)

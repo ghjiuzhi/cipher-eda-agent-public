@@ -1,6 +1,22 @@
 from icer_agent.candidates import _default_tier
 from icer_agent.from_scratch_capabilities import candidate_capability, recommended_axis_capability, runnable_from_scratch_kinds
-from icer_agent.from_scratch_frontier import generate_from_scratch_followups
+from icer_agent.from_scratch_frontier import FROM_SCRATCH_TRANSITIONS, generate_from_scratch_followups
+
+
+CAPABILITY_METADATA_KEYS = {
+    "algorithmic_frontier",
+    "microarchitecture_family",
+    "sbox_ports",
+    "key_schedule_mode",
+    "mixcolumns_mode",
+    "state_hold_policy",
+    "resource_backend",
+}
+
+
+def test_from_scratch_transitions_do_not_duplicate_capability_metadata():
+    for transition in FROM_SCRATCH_TRANSITIONS.values():
+        assert CAPABILITY_METADATA_KEYS.isdisjoint(transition)
 
 
 def test_from_scratch_runnable_registry_is_candidate_tier_source_of_truth():

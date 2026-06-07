@@ -12,13 +12,6 @@ FROM_SCRATCH_TRANSITIONS: dict[str, dict[str, Any]] = {
         "direction_id": "from_scratch_sbox_true_single_mode_split",
         "candidate_tier": "architecture",
         "optimization_type": "algorithmic_local_sweep",
-        "algorithmic_frontier": "from_scratch_aes",
-        "microarchitecture_family": "true_single_sbox",
-        "sbox_ports": 1,
-        "key_schedule_mode": "shared_single_sbox",
-        "mixcolumns_mode": "round_parallel",
-        "state_hold_policy": "minimal_required",
-        "resource_backend": "split_decode_lutrom",
     }
 }
 

@@ -6,6 +6,7 @@ from icer_agent import aes_agent
 from icer_agent.aes_agent import AESAgentController, apply_artifact_proposal, parse_artifact_proposal
 from icer_agent.candidates import CandidateSpec
 from icer_agent.from_scratch_capabilities import runnable_from_scratch_kinds
+from icer_agent.from_scratch_frontier import FROM_SCRATCH_TRANSITIONS, transition_followup_candidate
 from icer_agent.from_scratch_aes import (
     aes128_decrypt_block,
     aes128_encrypt_block,
@@ -2347,6 +2348,23 @@ def test_from_scratch_priority_auto_directions_follow_runnable_registry():
 
 def test_from_scratch_generator_map_matches_runnable_registry():
     assert aes_agent.implemented_from_scratch_candidate_kinds() == runnable_from_scratch_kinds()
+
+
+def test_from_scratch_decision_followup_uses_shared_transition_builder():
+    queue_item = {
+        "name": "from_scratch_aes_true_single_sbox_mode_core",
+        "direction_id": "from_scratch_sbox_true_single_mode",
+        "candidate_tier": "architecture",
+    }
+    ranked_item = {"metrics": {"lut": 1299, "ff": 604, "bram": 0}}
+
+    local_followup = aes_agent._local_sweep_candidates_for_direction(queue_item, ranked_item)[0]
+    shared_followup = transition_followup_candidate(
+        FROM_SCRATCH_TRANSITIONS["from_scratch_aes_true_single_sbox_mode_core"],
+        seed_metrics=ranked_item["metrics"],
+    )
+
+    assert local_followup == shared_followup
 
 
 def test_auto_run_queue_excludes_closed_and_previously_evidenced_candidates(tmp_path):

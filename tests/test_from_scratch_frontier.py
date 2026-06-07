@@ -1,6 +1,10 @@
 from icer_agent.candidates import _default_tier
 from icer_agent.from_scratch_capabilities import candidate_capability, recommended_axis_capability, runnable_from_scratch_kinds
-from icer_agent.from_scratch_frontier import FROM_SCRATCH_TRANSITIONS, generate_from_scratch_followups
+from icer_agent.from_scratch_frontier import (
+    FROM_SCRATCH_TRANSITIONS,
+    generate_from_scratch_followups,
+    transition_followup_candidate,
+)
 
 
 CAPABILITY_METADATA_KEYS = {
@@ -17,6 +21,21 @@ CAPABILITY_METADATA_KEYS = {
 def test_from_scratch_transitions_do_not_duplicate_capability_metadata():
     for transition in FROM_SCRATCH_TRANSITIONS.values():
         assert CAPABILITY_METADATA_KEYS.isdisjoint(transition)
+
+
+def test_from_scratch_transition_followup_builder_enriches_from_registry():
+    followup = transition_followup_candidate(
+        FROM_SCRATCH_TRANSITIONS["from_scratch_aes_true_single_sbox_mode_core"],
+        seed_metrics={"lut": 1299, "ff": 604, "bram": 0},
+    )
+
+    assert followup["name"] == "from_scratch_aes_true_single_sbox_mode_split_core"
+    assert followup["kind"] == "from_scratch_aes_true_single_sbox_mode_split_core"
+    assert followup["algorithmic_frontier"] == "from_scratch_aes"
+    assert followup["resource_backend"] == "split_decode_lutrom"
+    assert followup["seed_lut"] == 1299
+    assert followup["seed_ff"] == 604
+    assert followup["seed_bram"] == 0
 
 
 def test_from_scratch_runnable_registry_is_candidate_tier_source_of_truth():

@@ -49,8 +49,8 @@ def generate_from_scratch_followups(
         if not transition:
             skipped.append({"candidate": candidate, "reason": "no_known_from_scratch_transition"})
             continue
-        followup_capability = candidate_capability(str(transition.get("kind") or transition.get("name") or ""))
-        if not followup_capability.get("runnable"):
+        followup = transition_followup_candidate(transition)
+        if followup is None:
             skipped.append({"candidate": candidate, "reason": "missing_rtl_generator"})
             continue
         direction_id = str(transition.get("direction_id") or decision.get("direction_id") or "")
@@ -62,9 +62,7 @@ def generate_from_scratch_followups(
         if followup_name in existing_candidates or followup_name in already_run:
             skipped.append({"candidate": candidate, "reason": "followup_already_exists"})
             continue
-        enriched = dict(followup_capability)
-        enriched.update(dict(transition))
-        followups.append(enriched)
+        followups.append(followup)
 
     return {
         "followups": followups,
@@ -92,6 +90,22 @@ def _transition_for_candidate(candidate: str) -> dict[str, Any] | None:
     if candidate.startswith("controller_"):
         return FROM_SCRATCH_TRANSITIONS.get(candidate[len("controller_") :])
     return None
+
+
+def transition_followup_candidate(
+    transition: dict[str, Any],
+    *,
+    seed_metrics: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    followup = dict(candidate_capability(str(transition.get("kind") or transition.get("name") or "")))
+    if not followup.get("runnable"):
+        return None
+    followup.update(dict(transition))
+    if seed_metrics is not None:
+        followup["seed_lut"] = seed_metrics.get("lut")
+        followup["seed_ff"] = seed_metrics.get("ff")
+        followup["seed_bram"] = seed_metrics.get("bram", 0)
+    return followup
 
 
 def _is_dominated_mode_split(decision: dict[str, Any]) -> bool:

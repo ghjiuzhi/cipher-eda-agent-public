@@ -117,6 +117,9 @@ class MLKEMAgentController:
         models_dir = self.config.project_dir / "models"
         if models_dir.exists():
             _copy_tree_contents(models_dir, candidate_dir / "models")
+        ip_dir = self.config.project_dir / "ip"
+        if ip_dir.exists():
+            _copy_tree_contents(ip_dir, candidate_dir / "ip")
         (candidate_dir / "scripts").mkdir(parents=True, exist_ok=True)
         synth_tcl = _build_mlkem_vivado_tcl(
             top_module=self.config.top_module,
@@ -348,6 +351,19 @@ set output_dir outputs
 file mkdir $report_dir
 file mkdir $output_dir
 create_project -in_memory -part $part_name
+set ip_files [glob -nocomplain ip/*/*.xci ip/*/*/*.xci]
+if {{[llength $ip_files] > 0}} {{
+  foreach ip_file $ip_files {{
+    read_ip $ip_file
+  }}
+  catch {{upgrade_ip [get_ips]}} upgrade_ip_msg
+  generate_target synthesis [get_ips]
+  synth_ip [get_ips] -force
+  set ip_synth_vhdl [glob -nocomplain ip/*/*/synth/*.vhd]
+  if {{[llength $ip_synth_vhdl] > 0}} {{
+    read_vhdl $ip_synth_vhdl
+  }}
+}}
 if {{[llength [glob -nocomplain rtl/*.v rtl/*.sv]] > 0}} {{
   read_verilog -sv [glob -nocomplain rtl/*.v rtl/*.sv]
 }}
@@ -390,6 +406,19 @@ set output_dir outputs
 file mkdir $report_dir
 file mkdir $output_dir
 create_project -in_memory -part $part_name
+set ip_files [glob -nocomplain ip/*/*.xci ip/*/*/*.xci]
+if {{[llength $ip_files] > 0}} {{
+  foreach ip_file $ip_files {{
+    read_ip $ip_file
+  }}
+  catch {{upgrade_ip [get_ips]}} upgrade_ip_msg
+  generate_target synthesis [get_ips]
+  synth_ip [get_ips] -force
+  set ip_synth_vhdl [glob -nocomplain ip/*/*/synth/*.vhd]
+  if {{[llength $ip_synth_vhdl] > 0}} {{
+    read_vhdl $ip_synth_vhdl
+  }}
+}}
 if {{[llength [glob -nocomplain rtl/*.v rtl/*.sv]] > 0}} {{
   read_verilog -sv [glob -nocomplain rtl/*.v rtl/*.sv]
 }}

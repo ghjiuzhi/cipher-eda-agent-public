@@ -357,6 +357,60 @@ flow:
     assert "*.vhd" in synth_tcl
 
 
+def test_mlkem_agent_dry_run_copies_external_ip_and_reads_xci(tmp_path):
+    project_dir = tmp_path / "MLKEM-Optimize"
+    baseline_dir = project_dir / "rtl" / "baseline"
+    tb_dir = project_dir / "tb" / "baseline"
+    ip_dir = project_dir / "ip" / "baseline" / "mult_gen_0"
+    baseline_dir.mkdir(parents=True)
+    tb_dir.mkdir(parents=True)
+    ip_dir.mkdir(parents=True)
+    (baseline_dir / "mlkem_top.v").write_text("module mlkem_top; endmodule\n", encoding="utf-8")
+    (tb_dir / "mlkem_top_tb.v").write_text("module mlkem_top_tb; endmodule\n", encoding="utf-8")
+    (ip_dir / "mult_gen_0.xci").write_text("<spirit:component />\n", encoding="utf-8")
+    config_path = project_dir / "project.yaml"
+    config_path.write_text(
+        """
+project:
+  name: mlkem-optimize
+  algorithm: ML-KEM-512
+  top_module: mlkem_top
+source:
+  mode: baseline_rtl
+  baseline_rtl_dir: rtl/baseline
+  testbench_dir: tb/baseline
+toolchain:
+  primary: vivado
+  vivado:
+    executable: vivado
+    part: xc7s50csga324-1
+    clock_period_ns: 10.0
+scenario:
+  name: area_first
+agent: {}
+flow:
+  mode: autonomous_agent
+""".strip(),
+        encoding="utf-8",
+    )
+
+    from icer_agent.project_config import load_project_config
+
+    config = load_project_config(config_path)
+    record = MLKEMAgentController(config=config, provider=object()).run(dry_run=True)
+    run_dir = Path(record["run_dir"])
+    synth_tcl = (run_dir / "candidates" / "baseline" / "scripts" / "run_synth.tcl").read_text(encoding="utf-8")
+
+    assert (run_dir / "candidates" / "baseline" / "ip" / "baseline" / "mult_gen_0" / "mult_gen_0.xci").exists()
+    assert "read_ip" in synth_tcl
+    assert "ip/*/*.xci" in synth_tcl
+    assert "upgrade_ip" in synth_tcl
+    assert "generate_target synthesis" in synth_tcl
+    assert "synth_ip [get_ips]" in synth_tcl
+    assert "ip/*/*/hdl/*.vhd" not in synth_tcl
+    assert "ip/*/*/synth/*.vhd" in synth_tcl
+
+
 def test_mlkem_agent_full_run_writes_ppa_summary_from_fake_vivado(tmp_path):
     project_dir = tmp_path / "MLKEM-Optimize"
     (project_dir / "rtl" / "baseline").mkdir(parents=True)

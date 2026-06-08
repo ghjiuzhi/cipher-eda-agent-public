@@ -36,6 +36,47 @@ MLKEM_BASELINE_PPA_FOLLOWUPS: tuple[dict[str, Any], ...] = (
     },
 )
 
+MLKEM_RESOURCE_MAPPING_FOLLOWUPS: tuple[dict[str, Any], ...] = (
+    {
+        "name": "mlkem_resource_distributed_rom_lutram",
+        "kind": "mlkem_vivado_resource_mapping",
+        "algorithmic_frontier": "mlkem_resource_mapping",
+        "direction_id": "mlkem_resource_storage_mapping",
+        "candidate_tier": "resource_mapping",
+        "optimization_type": "area_first_storage_mapping",
+        "synth_options": ["-resource_sharing", "on", "-shreg_min_size", "5"],
+        "tcl_marker": "ML-KEM resource mapping candidate: distributed ROM/LUTRAM/storage sharing bias.",
+        "runnable": True,
+    },
+    {
+        "name": "mlkem_resource_bram_preserve_large_memory",
+        "kind": "mlkem_vivado_resource_mapping",
+        "algorithmic_frontier": "mlkem_resource_mapping",
+        "direction_id": "mlkem_resource_storage_mapping",
+        "candidate_tier": "resource_mapping",
+        "optimization_type": "area_first_large_memory_preserve",
+        "synth_options": ["-resource_sharing", "on", "-flatten_hierarchy", "rebuilt"],
+        "tcl_marker": "ML-KEM resource mapping candidate: preserve large memory sharing before algorithm rewrite.",
+        "runnable": True,
+    },
+)
+
+MLKEM_ALGORITHM_STRUCTURE_FOLLOWUPS: tuple[dict[str, Any], ...] = (
+    {
+        "name": "mlkem_algorithm_mult_no_dsp",
+        "kind": "mlkem_vivado_algorithm_binding",
+        "algorithmic_frontier": "mlkem_algorithm_structure",
+        "direction_id": "mlkem_algorithm_multiplier_backend",
+        "candidate_tier": "algorithm_implementation",
+        "optimization_type": "area_first_multiplier_backend",
+        "target_structures": ["NTT_core_Client", "butterfly_Client", "mult_gen_0", "modular_reduction"],
+        "synth_options": ["-max_dsp", "0", "-resource_sharing", "on"],
+        "tcl_marker": "ML-KEM algorithm implementation candidate: bind multiplier-heavy NTT axis away from DSP.",
+        "functional_promotion_requires_kat": True,
+        "runnable": True,
+    },
+)
+
 
 def generate_mlkem_followups(
     summary: dict[str, Any],
@@ -50,10 +91,8 @@ def generate_mlkem_followups(
     ranked = list(summary.get("ranked") or [])
     if not ranked:
         return {"followups": [], "skipped": [], "stop_reason": "no_ranked_baseline", "closed_directions": []}
-    if str(dict(ranked[0]).get("name") or "") != "baseline":
-        return {"followups": [], "skipped": [], "stop_reason": "best_candidate_not_baseline", "closed_directions": []}
 
-    for template in MLKEM_BASELINE_PPA_FOLLOWUPS:
+    for template in _frontier_phase_templates(closed_directions):
         candidate = str(template["name"])
         direction = str(template["direction_id"])
         if direction in closed_directions:
@@ -72,3 +111,13 @@ def generate_mlkem_followups(
         "stop_reason": "generated_followups" if followups else "no_runnable_followups",
         "closed_directions": [],
     }
+
+
+def _frontier_phase_templates(closed_directions: set[str]) -> tuple[dict[str, Any], ...]:
+    if "vivado_synth_area_directive" not in closed_directions:
+        return MLKEM_BASELINE_PPA_FOLLOWUPS
+    if "mlkem_resource_storage_mapping" not in closed_directions:
+        return MLKEM_RESOURCE_MAPPING_FOLLOWUPS
+    if "mlkem_algorithm_multiplier_backend" not in closed_directions:
+        return MLKEM_ALGORITHM_STRUCTURE_FOLLOWUPS
+    return ()

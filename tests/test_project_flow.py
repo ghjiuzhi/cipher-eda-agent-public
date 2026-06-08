@@ -265,6 +265,8 @@ toolchain:
     executable: vivado
     part: xc7s50csga324-1
     clock_period_ns: 10.0
+    implementation:
+      enabled: true
 scenario:
   name: area_first
   hard_constraints:
@@ -408,8 +410,63 @@ flow:
     assert "upgrade_ip" in synth_tcl
     assert "generate_target synthesis" in synth_tcl
     assert "synth_ip [get_ips]" in synth_tcl
+    assert "synth_ip [get_ips] -force" not in synth_tcl
+    assert "ip_dcp_files" in synth_tcl
+    assert "Skipping synth_ip because generated IP DCP files are present" in synth_tcl
     assert "ip/*/*/hdl/*.vhd" not in synth_tcl
     assert "ip/*/*/synth/*.vhd" in synth_tcl
+
+
+def test_mlkem_followup_candidate_reuses_generated_baseline_ip_cache(tmp_path):
+    project_dir = tmp_path / "MLKEM-Optimize"
+    baseline_dir = project_dir / "rtl" / "baseline"
+    tb_dir = project_dir / "tb" / "baseline"
+    source_ip_dir = project_dir / "ip" / "baseline" / "mult_gen_0"
+    baseline_dir.mkdir(parents=True)
+    tb_dir.mkdir(parents=True)
+    source_ip_dir.mkdir(parents=True)
+    (baseline_dir / "mlkem_top.v").write_text("module mlkem_top; endmodule\n", encoding="utf-8")
+    (tb_dir / "mlkem_top_tb.v").write_text("module mlkem_top_tb; endmodule\n", encoding="utf-8")
+    (source_ip_dir / "mult_gen_0.xci").write_text("<spirit:component />\n", encoding="utf-8")
+    config_path = project_dir / "project.yaml"
+    config_path.write_text(
+        """
+project:
+  name: mlkem-optimize
+  algorithm: ML-KEM-512
+  top_module: mlkem_top
+source:
+  mode: baseline_rtl
+  baseline_rtl_dir: rtl/baseline
+  testbench_dir: tb/baseline
+toolchain:
+  primary: vivado
+  vivado:
+    executable: vivado
+    part: xc7s50csga324-1
+    clock_period_ns: 10.0
+scenario:
+  name: area_first
+agent: {}
+flow:
+  mode: autonomous_agent
+""".strip(),
+        encoding="utf-8",
+    )
+
+    from icer_agent.project_config import load_project_config
+
+    run_dir = project_dir / "runs" / "manual"
+    controller = MLKEMAgentController(config=load_project_config(config_path), provider=object())
+    baseline_candidate = controller._prepare_candidate(run_dir, name="baseline")
+    generated_ip = baseline_candidate / "ip" / "baseline" / "mult_gen_0" / "mult_gen_0.dcp"
+    generated_ip.write_text("generated baseline dcp\n", encoding="utf-8")
+
+    followup_candidate = controller._prepare_candidate(run_dir, name="mlkem_synth_area_optimized_high")
+
+    assert (followup_candidate / "ip" / "baseline" / "mult_gen_0" / "mult_gen_0.dcp").read_text(encoding="utf-8") == (
+        "generated baseline dcp\n"
+    )
 
 
 def test_mlkem_agent_full_run_writes_ppa_summary_from_fake_vivado(tmp_path):
@@ -617,7 +674,7 @@ scenario:
     latency: 0.10
 agent:
   max_candidates: 1
-  max_campaign_iterations: 2
+  max_campaign_iterations: 1
   max_followups_per_iteration: 2
 flow:
   mode: autonomous_agent
@@ -668,6 +725,344 @@ flow:
     assert campaign_state["best_by_iteration"][0]["name"] == "mlkem_synth_area_optimized_high"
     assert any(step["stage"] == "mlkem_ppa_campaign_iteration" for step in passport["steps"])
     assert (run_dir / "mlkem_campaign_summary.md").exists()
+
+
+def test_mlkem_campaign_closes_worse_directives_and_advances_to_resource_mapping(tmp_path):
+    project_dir = tmp_path / "MLKEM-Optimize"
+    (project_dir / "rtl" / "baseline").mkdir(parents=True)
+    (project_dir / "tb" / "baseline").mkdir(parents=True)
+    (project_dir / "constraints").mkdir()
+    (project_dir / "rtl" / "baseline" / "mlkem_top.v").write_text("module mlkem_top; endmodule\n", encoding="utf-8")
+    (project_dir / "tb" / "baseline" / "mlkem_top_tb.v").write_text("module mlkem_top_tb; endmodule\n", encoding="utf-8")
+    (project_dir / "constraints" / "mlkem_top.xdc").write_text("create_clock -period 10 [get_ports clk]\n", encoding="utf-8")
+    config_path = project_dir / "project.yaml"
+    config_path.write_text(
+        """
+project:
+  name: mlkem-optimize
+  algorithm: ML-KEM-512
+  top_module: mlkem_top
+source:
+  mode: baseline_rtl
+  baseline_rtl_dir: rtl/baseline
+  testbench_dir: tb/baseline
+  constraints_dir: constraints
+toolchain:
+  primary: vivado
+  vivado:
+    executable: vivado
+    part: xc7s50csga324-1
+    clock_period_ns: 10.0
+scenario:
+  name: area_first
+  hard_constraints:
+    timing_wns_min_ns: 0.0
+  objective_weights:
+    area: 0.70
+    power: 0.20
+    latency: 0.10
+agent:
+  max_candidates: 1
+  max_campaign_iterations: 2
+  max_followups_per_iteration: 2
+flow:
+  mode: autonomous_agent
+""".strip(),
+        encoding="utf-8",
+    )
+
+    from icer_agent.project_config import load_project_config
+
+    calls = []
+    lut_by_candidate = {
+        "baseline": 6862,
+        "mlkem_synth_area_optimized_high": 7000,
+        "mlkem_synth_area_optimized_medium": 7100,
+        "mlkem_resource_distributed_rom_lutram": 6500,
+        "mlkem_resource_bram_preserve_large_memory": 6800,
+    }
+
+    def fake_synth(candidate_dir, script_path, executable):
+        calls.append(candidate_dir.name)
+        reports = candidate_dir / "reports"
+        reports.mkdir(exist_ok=True)
+        lut = lut_by_candidate[candidate_dir.name]
+        (reports / "utilization.rpt").write_text(
+            f"| Slice LUTs | {lut} | 0 |\n| Slice Registers | 3900 | 0 |\n| Block RAM Tile | 4.5 | 0 |\n| DSPs | 2 | 0 |\n",
+            encoding="utf-8",
+        )
+        (reports / "timing_summary.rpt").write_text("WNS(ns) 0.300\n", encoding="utf-8")
+        (reports / "power.rpt").write_text("Total On-Chip Power (W) 0.33\n", encoding="utf-8")
+        (candidate_dir / "vivado.log").write_text("mlkem synth ok\n", encoding="utf-8")
+        return VivadoRunResult(True, f"{executable} -mode batch -source {script_path.as_posix()}", candidate_dir / "vivado.log", "ok\n", "", 0)
+
+    config = load_project_config(config_path)
+    record = MLKEMAgentController(config=config, provider=object(), synth_runner=fake_synth).run(dry_run=False)
+    run_dir = Path(record["run_dir"])
+    decisions = json.loads((run_dir / "mlkem_auto_advance_decisions.json").read_text(encoding="utf-8"))
+    campaign_state = json.loads((run_dir / "mlkem_campaign_state.json").read_text(encoding="utf-8"))
+    summary_text = (run_dir / "mlkem_campaign_summary.md").read_text(encoding="utf-8")
+    resource_tcl = (run_dir / "candidates" / "mlkem_resource_distributed_rom_lutram" / "scripts" / "run_synth.tcl").read_text(
+        encoding="utf-8"
+    )
+
+    assert calls == [
+        "baseline",
+        "mlkem_synth_area_optimized_high",
+        "mlkem_synth_area_optimized_medium",
+        "mlkem_resource_distributed_rom_lutram",
+        "mlkem_resource_bram_preserve_large_memory",
+    ]
+    assert decisions["evidence_level"] == "synth_only_pre_kat"
+    assert decisions["decisions"]["mlkem_synth_area_optimized_high"]["action"] == "record_evidence_candidate_not_better"
+    assert decisions["decisions"]["mlkem_resource_distributed_rom_lutram"]["action"] == "record_evidence_candidate_better_pre_kat"
+    assert campaign_state["direction_states"]["vivado_synth_area_directive"]["status"] == "dominated"
+    assert campaign_state["direction_states"]["vivado_synth_area_directive"]["closed"] is True
+    assert campaign_state["direction_states"]["mlkem_resource_storage_mapping"]["status"] == "promoted"
+    assert "mlkem_resource_distributed_rom_lutram" in campaign_state["generated_followups"]
+    assert "ML-KEM resource mapping candidate" in resource_tcl
+    assert "synth_only_pre_kat" in summary_text
+
+
+def test_mlkem_campaign_runs_implementation_for_generated_followup_when_enabled(tmp_path):
+    project_dir = tmp_path / "MLKEM-Optimize"
+    (project_dir / "rtl" / "baseline").mkdir(parents=True)
+    (project_dir / "tb" / "baseline").mkdir(parents=True)
+    (project_dir / "constraints").mkdir()
+    (project_dir / "rtl" / "baseline" / "mlkem_top.v").write_text("module mlkem_top; endmodule\n", encoding="utf-8")
+    (project_dir / "tb" / "baseline" / "mlkem_top_tb.v").write_text("module mlkem_top_tb; endmodule\n", encoding="utf-8")
+    (project_dir / "constraints" / "mlkem_top.xdc").write_text("create_clock -period 10 [get_ports clk]\n", encoding="utf-8")
+    config_path = project_dir / "project.yaml"
+    config_path.write_text(
+        """
+project:
+  name: mlkem-optimize
+  algorithm: ML-KEM-512
+  top_module: mlkem_top
+source:
+  mode: baseline_rtl
+  baseline_rtl_dir: rtl/baseline
+  testbench_dir: tb/baseline
+  constraints_dir: constraints
+toolchain:
+  primary: vivado
+  vivado:
+    executable: vivado
+    part: xc7s50csga324-1
+    clock_period_ns: 10.0
+    implementation:
+      enabled: true
+scenario:
+  name: area_first
+  hard_constraints:
+    timing_wns_min_ns: 0.0
+  objective_weights:
+    area: 0.70
+    power: 0.20
+    latency: 0.10
+agent:
+  max_candidates: 1
+  max_campaign_iterations: 1
+  max_followups_per_iteration: 1
+flow:
+  mode: autonomous_agent
+""".strip(),
+        encoding="utf-8",
+    )
+
+    from icer_agent.project_config import load_project_config
+
+    synth_calls = []
+    implementation_calls = []
+
+    def fake_synth(candidate_dir, script_path, executable):
+        synth_calls.append(candidate_dir.name)
+        reports = candidate_dir / "reports"
+        reports.mkdir(exist_ok=True)
+        (reports / "utilization.rpt").write_text(
+            "| Slice LUTs | 9000 | 0 |\n| Slice Registers | 3900 | 0 |\n| Block RAM Tile | 4.5 | 0 |\n| DSPs | 2 | 0 |\n",
+            encoding="utf-8",
+        )
+        (reports / "timing_summary.rpt").write_text("WNS(ns) 0.300\n", encoding="utf-8")
+        (reports / "power.rpt").write_text("Total On-Chip Power (W) 0.33\n", encoding="utf-8")
+        (candidate_dir / "vivado.log").write_text("mlkem synth ok\n", encoding="utf-8")
+        return VivadoRunResult(True, "vivado synth", candidate_dir / "vivado.log", "ok\n", "", 0)
+
+    def fake_impl(candidate_dir, script_path, executable):
+        implementation_calls.append(candidate_dir.name)
+        reports = candidate_dir / "reports"
+        reports.mkdir(exist_ok=True)
+        lut = 6862 if candidate_dir.name == "baseline" else 6400
+        (reports / "implementation_utilization.rpt").write_text(
+            f"| Slice LUTs | {lut} | 0 |\n| Slice Registers | 3900 | 0 |\n| Block RAM Tile | 4.5 | 0 |\n| DSPs | 2 | 0 |\n",
+            encoding="utf-8",
+        )
+        (reports / "implementation_timing_summary.rpt").write_text("WNS(ns) 0.250\n", encoding="utf-8")
+        (reports / "implementation_power.rpt").write_text("Total On-Chip Power (W) 0.31\n", encoding="utf-8")
+        (candidate_dir / "vivado_impl.log").write_text("impl ok\n", encoding="utf-8")
+        return VivadoRunResult(True, "vivado impl", candidate_dir / "vivado_impl.log", "ok\n", "", 0)
+
+    record = MLKEMAgentController(
+        config=load_project_config(config_path),
+        provider=object(),
+        synth_runner=fake_synth,
+        implementation_runner=fake_impl,
+    ).run(dry_run=False)
+    run_dir = Path(record["run_dir"])
+    summary = json.loads((run_dir / "ppa_summary.json").read_text(encoding="utf-8"))
+    followup_impl = json.loads(
+        (run_dir / "candidates" / "mlkem_synth_area_optimized_high" / "implementation_metrics.json").read_text(encoding="utf-8")
+    )
+
+    assert synth_calls == ["baseline", "mlkem_synth_area_optimized_high"]
+    assert implementation_calls == ["baseline", "mlkem_synth_area_optimized_high"]
+    assert followup_impl["metrics"]["lut"] == 6400
+    assert summary["ranked"][0]["name"] == "mlkem_synth_area_optimized_high"
+    assert summary["ranked"][0]["metrics"]["lut"] == 6400
+
+
+def test_mlkem_campaign_records_area_improvement_even_when_weighted_power_tradeoff_loses(tmp_path):
+    project_dir = tmp_path / "MLKEM-Optimize"
+    (project_dir / "rtl" / "baseline").mkdir(parents=True)
+    (project_dir / "tb" / "baseline").mkdir(parents=True)
+    (project_dir / "constraints").mkdir()
+    (project_dir / "rtl" / "baseline" / "mlkem_top.v").write_text("module mlkem_top; endmodule\n", encoding="utf-8")
+    (project_dir / "tb" / "baseline" / "mlkem_top_tb.v").write_text("module mlkem_top_tb; endmodule\n", encoding="utf-8")
+    (project_dir / "constraints" / "mlkem_top.xdc").write_text("create_clock -period 10 [get_ports clk]\n", encoding="utf-8")
+    config_path = project_dir / "project.yaml"
+    config_path.write_text(
+        """
+project:
+  name: mlkem-optimize
+  algorithm: ML-KEM-512
+  top_module: mlkem_top
+source:
+  mode: baseline_rtl
+  baseline_rtl_dir: rtl/baseline
+  testbench_dir: tb/baseline
+  constraints_dir: constraints
+toolchain:
+  primary: vivado
+  vivado:
+    executable: vivado
+    part: xc7s50csga324-1
+    clock_period_ns: 10.0
+    implementation:
+      enabled: true
+scenario:
+  name: area_first
+  hard_constraints:
+    timing_wns_min_ns: 0.0
+  objective_weights:
+    area: 0.70
+    power: 0.20
+    latency: 0.10
+agent:
+  max_candidates: 1
+  max_campaign_iterations: 1
+  max_followups_per_iteration: 1
+flow:
+  mode: autonomous_agent
+""".strip(),
+        encoding="utf-8",
+    )
+
+    from icer_agent.project_config import load_project_config
+
+    def fake_synth(candidate_dir, script_path, executable):
+        reports = candidate_dir / "reports"
+        reports.mkdir(exist_ok=True)
+        (reports / "utilization.rpt").write_text(
+            "| Slice LUTs | 7000 | 0 |\n| Slice Registers | 3900 | 0 |\n| Block RAM Tile | 4.5 | 0 |\n| DSPs | 2 | 0 |\n",
+            encoding="utf-8",
+        )
+        (reports / "timing_summary.rpt").write_text("WNS(ns) 0.300\n", encoding="utf-8")
+        (reports / "power.rpt").write_text("Total On-Chip Power (W) 0.33\n", encoding="utf-8")
+        (candidate_dir / "vivado.log").write_text("mlkem synth ok\n", encoding="utf-8")
+        return VivadoRunResult(True, "vivado synth", candidate_dir / "vivado.log", "ok\n", "", 0)
+
+    def fake_impl(candidate_dir, script_path, executable):
+        reports = candidate_dir / "reports"
+        reports.mkdir(exist_ok=True)
+        lut = 6675 if candidate_dir.name == "baseline" else 6591
+        power = 0.414 if candidate_dir.name == "baseline" else 0.545
+        (reports / "implementation_utilization.rpt").write_text(
+            f"| Slice LUTs | {lut} | 0 |\n| Slice Registers | 3934 | 0 |\n| Block RAM Tile | 4.5 | 0 |\n| DSPs | 2 | 0 |\n",
+            encoding="utf-8",
+        )
+        (reports / "implementation_timing_summary.rpt").write_text("WNS(ns) 0.190\n", encoding="utf-8")
+        (reports / "implementation_power.rpt").write_text(f"Total On-Chip Power (W) {power}\n", encoding="utf-8")
+        (candidate_dir / "vivado_impl.log").write_text("impl ok\n", encoding="utf-8")
+        return VivadoRunResult(True, "vivado impl", candidate_dir / "vivado_impl.log", "ok\n", "", 0)
+
+    record = MLKEMAgentController(
+        config=load_project_config(config_path),
+        provider=object(),
+        synth_runner=fake_synth,
+        implementation_runner=fake_impl,
+    ).run(dry_run=False)
+    run_dir = Path(record["run_dir"])
+    decisions = json.loads((run_dir / "mlkem_auto_advance_decisions.json").read_text(encoding="utf-8"))
+    state = json.loads((run_dir / "mlkem_campaign_state.json").read_text(encoding="utf-8"))
+
+    decision = decisions["decisions"]["mlkem_synth_area_optimized_high"]
+    assert decision["action"] == "record_evidence_area_better_weighted_tradeoff_pre_kat"
+    assert decision["lut_delta_vs_prior_best"] == -84.0
+    assert state["direction_states"]["vivado_synth_area_directive"]["status"] == "area_tradeoff"
+    assert state["direction_states"]["vivado_synth_area_directive"]["closed"] is False
+
+
+def test_mlkem_dry_run_queue_includes_autonomous_campaign_followups(tmp_path):
+    project_dir = tmp_path / "MLKEM-Optimize"
+    (project_dir / "rtl" / "baseline").mkdir(parents=True)
+    (project_dir / "tb" / "baseline").mkdir(parents=True)
+    (project_dir / "constraints").mkdir()
+    (project_dir / "rtl" / "baseline" / "mlkem_top.v").write_text("module mlkem_top; endmodule\n", encoding="utf-8")
+    (project_dir / "tb" / "baseline" / "mlkem_top_tb.v").write_text("module mlkem_top_tb; endmodule\n", encoding="utf-8")
+    (project_dir / "constraints" / "mlkem_top.xdc").write_text("create_clock -period 10 [get_ports clk]\n", encoding="utf-8")
+    config_path = project_dir / "project.yaml"
+    config_path.write_text(
+        """
+project:
+  name: mlkem-optimize
+  algorithm: ML-KEM-512
+  top_module: mlkem_top
+source:
+  mode: baseline_rtl
+  baseline_rtl_dir: rtl/baseline
+  testbench_dir: tb/baseline
+  constraints_dir: constraints
+toolchain:
+  primary: vivado
+  vivado:
+    executable: vivado
+    part: xc7s50csga324-1
+    clock_period_ns: 10.0
+    implementation:
+      enabled: true
+scenario:
+  name: area_first
+agent:
+  max_followups_per_iteration: 2
+flow:
+  mode: autonomous_agent
+""".strip(),
+        encoding="utf-8",
+    )
+
+    from icer_agent.project_config import load_project_config
+
+    record = MLKEMAgentController(config=load_project_config(config_path), provider=object()).run(dry_run=True)
+    run_dir = Path(record["run_dir"])
+    queue = json.loads((run_dir / "auto_run_queue.json").read_text(encoding="utf-8"))
+
+    assert [item["candidate"] for item in queue["queue"]] == [
+        "baseline",
+        "mlkem_synth_area_optimized_high",
+        "mlkem_synth_area_optimized_medium",
+    ]
+    assert queue["queue"][1]["reason"] == "autonomous_campaign_followup"
+    assert queue["queue"][1]["stages"] == ["synth", "ooc_implementation"]
 
 
 def test_project_flow_full_auto_runs_candidates_and_writes_summary(tmp_path):

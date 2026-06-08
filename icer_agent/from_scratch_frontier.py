@@ -33,6 +33,20 @@ FROM_SCRATCH_TRANSITIONS: dict[str, dict[str, Any]] = {
         "direction_id": "from_scratch_datapath_word_serial_sbox",
         "candidate_tier": "architecture",
         "optimization_type": "algorithmic_architecture_axis",
+    },
+    "from_scratch_aes_rolling_wordserial_core": {
+        "name": "from_scratch_aes_rolling_byteserial_core",
+        "kind": "from_scratch_aes_rolling_byteserial_core",
+        "direction_id": "from_scratch_datapath_byte_serial_sbox",
+        "candidate_tier": "architecture",
+        "optimization_type": "algorithmic_architecture_axis",
+    },
+    "from_scratch_aes_rolling_byteserial_core": {
+        "name": "from_scratch_aes_rolling_wordserial_colserial_core",
+        "kind": "from_scratch_aes_rolling_wordserial_colserial_core",
+        "direction_id": "from_scratch_mixcolumns_column_serial",
+        "candidate_tier": "architecture",
+        "optimization_type": "algorithmic_architecture_axis",
     }
 }
 
@@ -84,6 +98,18 @@ def generate_from_scratch_followups(
                 )
             continue
         if _is_rejected_rolling_prune(decision):
+            if len(followups) < max(0, max_followups):
+                _append_transition_followup(
+                    followups,
+                    skipped,
+                    candidate=str(decision.get("candidate") or ""),
+                    decision=decision,
+                    existing_candidates=existing_candidates,
+                    already_run=already_run,
+                    closed=closed,
+                )
+            continue
+        if _is_rejected_serial_datapath_candidate(decision):
             if len(followups) < max(0, max_followups):
                 _append_transition_followup(
                     followups,
@@ -213,6 +239,16 @@ def _is_rejected_rolling_prune(decision: dict[str, Any]) -> bool:
         and decision.get("decision") == "record_evidence_candidate_not_better"
         and str(decision.get("reason") or "") == "does_not_beat_current_no_bram_best"
     )
+
+
+def _is_rejected_serial_datapath_candidate(decision: dict[str, Any]) -> bool:
+    candidate = str(decision.get("candidate") or "")
+    return (
+        candidate.endswith("from_scratch_aes_rolling_wordserial_core")
+        or candidate.endswith("from_scratch_aes_rolling_byteserial_core")
+    ) and decision.get("decision") == "record_evidence_candidate_not_better" and str(
+        decision.get("reason") or ""
+    ) == "does_not_beat_current_no_bram_best"
 
 
 def _recommended_next_axes(dominated_directions: list[dict[str, Any]]) -> list[dict[str, Any]]:

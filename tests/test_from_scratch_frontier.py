@@ -82,6 +82,21 @@ def test_from_scratch_capability_registry_marks_wordserial_axis_runnable():
     assert candidate["sbox_ports"] == 4
 
 
+def test_from_scratch_capability_registry_marks_serial_followup_axes_runnable():
+    byte_axis = recommended_axis_capability("from_scratch_datapath_byte_serial_sbox")
+    col_axis = recommended_axis_capability("from_scratch_mixcolumns_column_serial")
+
+    assert byte_axis["runnable"] is True
+    assert byte_axis["candidate_kind"] == "from_scratch_aes_rolling_byteserial_core"
+    assert candidate_capability("from_scratch_aes_rolling_byteserial_core")["sbox_ports"] == 1
+
+    assert col_axis["runnable"] is True
+    assert col_axis["candidate_kind"] == "from_scratch_aes_rolling_wordserial_colserial_core"
+    col_candidate = candidate_capability("from_scratch_aes_rolling_wordserial_colserial_core")
+    assert col_candidate["sbox_ports"] == 4
+    assert col_candidate["mixcolumns_mode"] == "column_serial"
+
+
 def test_from_scratch_capability_registry_marks_composite_field_axis_runnable():
     axis = recommended_axis_capability("from_scratch_composite_field_sbox")
     candidate = candidate_capability("from_scratch_aes_composite_field_sbox_core")
@@ -319,3 +334,57 @@ def test_from_scratch_frontier_generates_wordserial_after_rolling_prune_not_bett
     assert result["followups"][0]["microarchitecture_family"] == "rolling_key_word_serial_sbox"
     assert result["followups"][0]["sbox_ports"] == 4
     assert result["stop_reason"] == "generated_followups"
+
+
+def test_from_scratch_frontier_generates_byteserial_after_wordserial_not_better():
+    decisions = {
+        "decisions": [
+            {
+                "candidate": "from_scratch_aes_rolling_wordserial_core",
+                "direction_id": "from_scratch_datapath_word_serial_sbox",
+                "decision": "record_evidence_candidate_not_better",
+                "reason": "does_not_beat_current_no_bram_best",
+                "area_delta_to_current_best": 754,
+            }
+        ]
+    }
+
+    result = generate_from_scratch_followups(
+        decisions,
+        existing_candidates={"from_scratch_aes_rolling_wordserial_core"},
+        already_run={"from_scratch_aes_rolling_wordserial_core"},
+        direction_state={},
+        max_followups=2,
+    )
+
+    assert [item["name"] for item in result["followups"]] == ["from_scratch_aes_rolling_byteserial_core"]
+    assert result["followups"][0]["direction_id"] == "from_scratch_datapath_byte_serial_sbox"
+    assert result["followups"][0]["microarchitecture_family"] == "rolling_key_byte_serial_sbox"
+    assert result["followups"][0]["sbox_ports"] == 1
+
+
+def test_from_scratch_frontier_generates_colserial_after_byteserial_not_better():
+    decisions = {
+        "decisions": [
+            {
+                "candidate": "from_scratch_aes_rolling_byteserial_core",
+                "direction_id": "from_scratch_datapath_byte_serial_sbox",
+                "decision": "record_evidence_candidate_not_better",
+                "reason": "does_not_beat_current_no_bram_best",
+                "area_delta_to_current_best": 767,
+            }
+        ]
+    }
+
+    result = generate_from_scratch_followups(
+        decisions,
+        existing_candidates={"from_scratch_aes_rolling_byteserial_core"},
+        already_run={"from_scratch_aes_rolling_byteserial_core"},
+        direction_state={},
+        max_followups=2,
+    )
+
+    assert [item["name"] for item in result["followups"]] == ["from_scratch_aes_rolling_wordserial_colserial_core"]
+    assert result["followups"][0]["direction_id"] == "from_scratch_mixcolumns_column_serial"
+    assert result["followups"][0]["mixcolumns_mode"] == "column_serial"
+    assert result["followups"][0]["sbox_ports"] == 4

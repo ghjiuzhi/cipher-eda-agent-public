@@ -2459,7 +2459,7 @@ def test_from_scratch_campaign_preserves_followup_direction_metadata(tmp_path):
     )
     config_text = config_text.replace(
         "  max_repair_rounds: 2",
-        "  max_repair_rounds: 2\n  max_campaign_iterations: 4\n  convergence_patience: 1",
+        "  max_repair_rounds: 2\n  max_campaign_iterations: 6\n  convergence_patience: 1",
     )
     config_text = config_text + """
 automation:
@@ -2495,6 +2495,8 @@ automation:
             "from_scratch_aes_composite_field_sbox_core": (2650, 607, -1.0),
             "from_scratch_aes_true_single_sbox_mode_rolling_prune_core": (1299, 604, 0.5),
             "from_scratch_aes_rolling_wordserial_core": (2657, 541, 0.5),
+            "from_scratch_aes_rolling_byteserial_core": (2670, 543, 0.5),
+            "from_scratch_aes_rolling_wordserial_colserial_core": (2694, 542, 0.5),
         }
         lut, ff, wns = metrics_by_name[candidate_dir.name]
         (reports / "implementation_utilization.rpt").write_text(
@@ -2525,11 +2527,15 @@ automation:
         "from_scratch_aes_composite_field_sbox_core",
         "from_scratch_aes_true_single_sbox_mode_rolling_prune_core",
         "from_scratch_aes_rolling_wordserial_core",
+        "from_scratch_aes_rolling_byteserial_core",
+        "from_scratch_aes_rolling_wordserial_colserial_core",
     ]
     assert by_name["from_scratch_aes_true_single_sbox_mode_split_core"]["direction_id"] == "from_scratch_sbox_true_single_mode_split"
     assert by_name["from_scratch_aes_composite_field_sbox_core"]["direction_id"] == "from_scratch_composite_field_sbox"
     assert by_name["from_scratch_aes_true_single_sbox_mode_rolling_prune_core"]["direction_id"] == "from_scratch_key_schedule_register_prune"
     assert by_name["from_scratch_aes_rolling_wordserial_core"]["direction_id"] == "from_scratch_datapath_word_serial_sbox"
+    assert by_name["from_scratch_aes_rolling_byteserial_core"]["direction_id"] == "from_scratch_datapath_byte_serial_sbox"
+    assert by_name["from_scratch_aes_rolling_wordserial_colserial_core"]["direction_id"] == "from_scratch_mixcolumns_column_serial"
 
 
 def test_from_scratch_campaign_continues_after_composite_field_timeout(tmp_path):

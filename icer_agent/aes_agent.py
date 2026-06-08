@@ -25,6 +25,7 @@ from .from_scratch_aes import (
     render_from_scratch_aes_single_sbox_mode_top,
     render_from_scratch_aes_single_sbox_top,
     render_from_scratch_aes_true_single_sbox_mode_split_top,
+    render_from_scratch_aes_true_single_sbox_mode_rolling_prune_top,
     render_from_scratch_aes_true_single_sbox_mode_top,
     render_from_scratch_aes_true_single_sbox_top,
     render_from_scratch_aes_top,
@@ -732,6 +733,7 @@ class AESAgentController:
                 shutil.rmtree(candidate_dir, ignore_errors=True)
                 continue
             self._refresh_candidate_implementation_script(candidate_dir, spec=spec)
+            _append_candidate_manifest_entry(run_dir, _from_scratch_followup_manifest_entry(followup, spec=spec))
             materialized.append(name)
         return materialized
 
@@ -4676,6 +4678,32 @@ def _apply_from_scratch_aes_composite_field_sbox_core(candidate_dir: Path, *, to
     return True
 
 
+def _apply_from_scratch_aes_true_single_sbox_mode_rolling_prune_core(candidate_dir: Path, *, top_module: str) -> bool:
+    rtl_dir = candidate_dir / "rtl"
+    rtl_dir.mkdir(parents=True, exist_ok=True)
+    for path in sorted(rtl_dir.glob("*.v")):
+        path.unlink()
+    _write(rtl_dir / f"{top_module}.v", render_from_scratch_aes_true_single_sbox_mode_rolling_prune_top(top_module=top_module))
+    _write(
+        candidate_dir / "architecture_plan.md",
+        "\n".join(
+            [
+                "# From-Scratch AES True Single S-box Rolling-Prune Candidate",
+                "",
+                "Candidate kind: from_scratch_aes_true_single_sbox_mode_rolling_prune_core",
+                "",
+                "This candidate is generated from the AES-128 algorithm rather than from baseline RTL modules.",
+                "It preserves the aes_top port contract and uses baseline-compatible delayed start sampling.",
+                "It keeps the explicit one-port mode-addressed S-box lookup and removes unused key-schedule scratch storage from the live-key datapath.",
+                "",
+                "Factors: from_scratch_round_core, from_scratch_key_schedule_register_prune, from_scratch_sbox_true_single_mode_port, from_scratch_control_fsm.",
+            ]
+        )
+        + "\n",
+    )
+    return True
+
+
 def _apply_from_scratch_aes_single_sbox_mode_core(candidate_dir: Path, *, top_module: str) -> bool:
     rtl_dir = candidate_dir / "rtl"
     rtl_dir.mkdir(parents=True, exist_ok=True)
@@ -4743,6 +4771,7 @@ def _from_scratch_generator_map() -> dict[str, Callable[..., bool]]:
         "from_scratch_aes_true_single_sbox_mode_core": _apply_from_scratch_aes_true_single_sbox_mode_core,
         "from_scratch_aes_true_single_sbox_mode_split_core": _apply_from_scratch_aes_true_single_sbox_mode_split_core,
         "from_scratch_aes_composite_field_sbox_core": _apply_from_scratch_aes_composite_field_sbox_core,
+        "from_scratch_aes_true_single_sbox_mode_rolling_prune_core": _apply_from_scratch_aes_true_single_sbox_mode_rolling_prune_core,
         "from_scratch_aes_single_sbox_mode_core": _apply_from_scratch_aes_single_sbox_mode_core,
         "from_scratch_aes_single_sbox_mode_split_core": _apply_from_scratch_aes_single_sbox_mode_split_core,
     }
@@ -6218,6 +6247,50 @@ def _controller_manifest_entry(name: str, specs: list[CandidateSpec], *, spec: C
         "structural_change_summary": summary,
         "direction_repair_policy": "preserve_direction",
     }
+
+
+def _from_scratch_followup_manifest_entry(followup: dict[str, Any], *, spec: CandidateSpec) -> dict[str, Any]:
+    name = spec.name
+    optimization_type = spec.optimization_type or spec.kind
+    direction_id = spec.direction_id or spec.name
+    metadata_keys = [
+        "algorithmic_frontier",
+        "microarchitecture_family",
+        "sbox_ports",
+        "key_schedule_mode",
+        "mixcolumns_mode",
+        "resource_backend",
+    ]
+    return {
+        "name": name,
+        "spec_name": name,
+        "source": "from_scratch_frontier",
+        "status": "generated",
+        "dir": f"candidates/{name}",
+        "candidate_tier": spec.tier,
+        "optimization_type": optimization_type,
+        "direction_id": direction_id,
+        "factors": _factors_for_candidate(name, kind=optimization_type, direction_id=direction_id, explicit=spec.factors),
+        "rtl_modified": True,
+        "structural_change_summary": _direction_summary_for_kind(spec.kind),
+        "direction_repair_policy": "preserve_direction",
+        **{key: followup.get(key) for key in metadata_keys if key in followup},
+    }
+
+
+def _append_candidate_manifest_entry(run_dir: Path, entry: dict[str, Any]) -> None:
+    manifest_path = run_dir / "candidate_manifest.json"
+    manifest = _read_json(manifest_path, default={})
+    if not isinstance(manifest, dict):
+        manifest = {}
+    candidates = [item for item in list(manifest.get("candidates") or []) if dict(item).get("name") != entry.get("name")]
+    candidates.append(entry)
+    manifest["candidates"] = candidates
+    generated = {str(item) for item in list(manifest.get("generated_followup_candidates") or []) if item}
+    if entry.get("name"):
+        generated.add(str(entry["name"]))
+    manifest["generated_followup_candidates"] = sorted(generated)
+    _write(manifest_path, json.dumps(manifest, ensure_ascii=False, indent=2))
 
 
 def _disabled_candidate_records(config: ProjectConfig) -> list[dict[str, Any]]:

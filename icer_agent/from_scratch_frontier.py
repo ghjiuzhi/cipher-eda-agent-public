@@ -19,6 +19,13 @@ FROM_SCRATCH_TRANSITIONS: dict[str, dict[str, Any]] = {
         "direction_id": "from_scratch_composite_field_sbox",
         "candidate_tier": "architecture",
         "optimization_type": "algorithmic_architecture_axis",
+    },
+    "from_scratch_aes_composite_field_sbox_core": {
+        "name": "from_scratch_aes_true_single_sbox_mode_rolling_prune_core",
+        "kind": "from_scratch_aes_true_single_sbox_mode_rolling_prune_core",
+        "direction_id": "from_scratch_key_schedule_register_prune",
+        "candidate_tier": "architecture",
+        "optimization_type": "algorithmic_architecture_axis",
     }
 }
 
@@ -57,11 +64,26 @@ def generate_from_scratch_followups(
                     closed=closed,
                 )
             continue
+        if _is_rejected_composite_field(decision):
+            if len(followups) < max(0, max_followups):
+                _append_transition_followup(
+                    followups,
+                    skipped,
+                    candidate=str(decision.get("candidate") or ""),
+                    decision=decision,
+                    existing_candidates=existing_candidates,
+                    already_run=already_run,
+                    closed=closed,
+                )
+            continue
         if len(followups) >= max(0, max_followups):
             break
         if decision.get("decision") != "promote_new_winner_and_generate_local_sweep":
             continue
         candidate = str(decision.get("candidate") or "")
+        if _is_composite_field_candidate(candidate):
+            skipped.append({"candidate": candidate, "reason": "composite_field_promoted_no_register_prune_followup"})
+            continue
         _append_transition_followup(
             followups,
             skipped,
@@ -153,9 +175,19 @@ def _is_dominated_mode_split(decision: dict[str, Any]) -> bool:
     )
 
 
+def _is_rejected_composite_field(decision: dict[str, Any]) -> bool:
+    return (
+        _is_composite_field_candidate(str(decision.get("candidate") or ""))
+        and decision.get("decision") == "record_evidence_candidate_not_better"
+        and str(decision.get("reason") or "") in {"implementation_rejected_by_hard_constraints", "does_not_beat_current_no_bram_best"}
+    )
+
+
+def _is_composite_field_candidate(candidate: str) -> bool:
+    return candidate.endswith("from_scratch_aes_composite_field_sbox_core")
+
+
 def _recommended_next_axes(dominated_directions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     if not any(item.get("direction_id") == "from_scratch_sbox_true_single_mode_split" for item in dominated_directions):
         return []
-    register_prune = recommended_axis_capability("from_scratch_key_schedule_register_prune")
-    register_prune["reason"] = "mode-split did not reduce LUT; migrate proven register-prune pressure to the from-scratch key schedule"
-    return [register_prune]
+    return []

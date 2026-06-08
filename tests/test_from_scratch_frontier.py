@@ -60,13 +60,15 @@ def test_from_scratch_capability_registry_marks_existing_generators_runnable():
     assert capability["resource_backend"] == "mode_addressed_lutrom"
 
 
-def test_from_scratch_capability_registry_describes_non_runnable_research_axis():
-    capability = recommended_axis_capability("from_scratch_key_schedule_register_prune")
+def test_from_scratch_capability_registry_marks_key_schedule_register_prune_axis_runnable():
+    axis = recommended_axis_capability("from_scratch_key_schedule_register_prune")
+    candidate = candidate_capability("from_scratch_aes_true_single_sbox_mode_rolling_prune_core")
 
-    assert capability["runnable"] is False
-    assert capability["missing_generator_kind"] == "from_scratch_aes_true_single_sbox_mode_rolling_prune_core"
-    assert "from_scratch_aes_rolling_key_core" in capability["nearest_existing_generators"]
-    assert capability["algorithmic_frontier"] == "from_scratch_aes"
+    assert axis["runnable"] is True
+    assert axis["candidate_kind"] == "from_scratch_aes_true_single_sbox_mode_rolling_prune_core"
+    assert candidate["runnable"] is True
+    assert candidate["key_schedule_mode"] == "rolling_pruned_live_key"
+    assert candidate["resource_backend"] == "mode_addressed_lutrom"
 
 
 def test_from_scratch_capability_registry_marks_composite_field_axis_runnable():
@@ -221,15 +223,32 @@ def test_from_scratch_frontier_recommends_next_axes_for_dominated_mode_split():
         }
     ]
     assert result["recommended_next_axes"] == [
-        {
-            "axis": "from_scratch_key_schedule_register_prune",
-            "reason": "mode-split did not reduce LUT; migrate proven register-prune pressure to the from-scratch key schedule",
-            "algorithmic_frontier": "from_scratch_aes",
-            "runnable": False,
-            "missing_generator_kind": "from_scratch_aes_true_single_sbox_mode_rolling_prune_core",
-            "nearest_existing_generators": [
-                "from_scratch_aes_rolling_key_core",
-                "from_scratch_aes_true_single_sbox_mode_core",
-            ],
-        },
     ]
+
+
+def test_from_scratch_frontier_generates_rolling_prune_after_composite_field_rejected():
+    decisions = {
+        "decisions": [
+            {
+                "candidate": "from_scratch_aes_composite_field_sbox_core",
+                "direction_id": "from_scratch_composite_field_sbox",
+                "decision": "record_evidence_candidate_not_better",
+                "reason": "implementation_rejected_by_hard_constraints",
+            }
+        ]
+    }
+
+    result = generate_from_scratch_followups(
+        decisions,
+        existing_candidates={"from_scratch_aes_composite_field_sbox_core"},
+        already_run={"from_scratch_aes_composite_field_sbox_core"},
+        direction_state={},
+        max_followups=2,
+    )
+
+    assert [item["name"] for item in result["followups"]] == [
+        "from_scratch_aes_true_single_sbox_mode_rolling_prune_core"
+    ]
+    assert result["followups"][0]["direction_id"] == "from_scratch_key_schedule_register_prune"
+    assert result["followups"][0]["key_schedule_mode"] == "rolling_pruned_live_key"
+    assert result["stop_reason"] == "generated_followups"

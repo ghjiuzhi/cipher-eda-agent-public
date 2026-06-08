@@ -2536,6 +2536,12 @@ automation:
     assert by_name["from_scratch_aes_rolling_wordserial_core"]["direction_id"] == "from_scratch_datapath_word_serial_sbox"
     assert by_name["from_scratch_aes_rolling_byteserial_core"]["direction_id"] == "from_scratch_datapath_byte_serial_sbox"
     assert by_name["from_scratch_aes_rolling_wordserial_colserial_core"]["direction_id"] == "from_scratch_mixcolumns_column_serial"
+    assert campaign_state["direction_states"]["from_scratch_datapath_word_serial_sbox"]["status"] == "dominated"
+    assert campaign_state["direction_states"]["from_scratch_datapath_word_serial_sbox"]["closed"] is True
+    assert campaign_state["direction_states"]["from_scratch_datapath_byte_serial_sbox"]["status"] == "dominated"
+    assert campaign_state["direction_states"]["from_scratch_datapath_byte_serial_sbox"]["closed"] is True
+    assert campaign_state["direction_states"]["from_scratch_mixcolumns_column_serial"]["status"] == "dominated"
+    assert campaign_state["direction_states"]["from_scratch_mixcolumns_column_serial"]["closed"] is True
 
 
 def test_from_scratch_campaign_continues_after_composite_field_timeout(tmp_path):

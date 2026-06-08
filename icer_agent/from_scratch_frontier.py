@@ -65,15 +65,10 @@ def generate_from_scratch_followups(
     closed = _closed_directions(direction_state)
 
     for decision in decisions.get("decisions", []):
+        dominated = _dominated_direction_record(decision)
+        if dominated:
+            dominated_directions.append(dominated)
         if _is_dominated_mode_split(decision):
-            dominated_directions.append(
-                {
-                    "direction_id": str(decision.get("direction_id") or "from_scratch_sbox_true_single_mode_split"),
-                    "candidate": str(decision.get("candidate") or ""),
-                    "reason": str(decision.get("reason") or ""),
-                    "area_delta_to_current_best": decision.get("area_delta_to_current_best"),
-                }
-            )
             if len(followups) < max(0, max_followups):
                 _append_transition_followup(
                     followups,
@@ -218,6 +213,23 @@ def _is_dominated_mode_split(decision: dict[str, Any]) -> bool:
         str(decision.get("candidate") or "").endswith("from_scratch_aes_true_single_sbox_mode_split_core")
         and decision.get("decision") == "record_evidence_candidate_not_better"
     )
+
+
+def _dominated_direction_record(decision: dict[str, Any]) -> dict[str, Any] | None:
+    candidate = str(decision.get("candidate") or "")
+    if "from_scratch" not in candidate:
+        return None
+    if decision.get("decision") != "record_evidence_candidate_not_better":
+        return None
+    direction_id = str(decision.get("direction_id") or candidate)
+    if not direction_id:
+        return None
+    return {
+        "direction_id": direction_id,
+        "candidate": candidate,
+        "reason": str(decision.get("reason") or ""),
+        "area_delta_to_current_best": decision.get("area_delta_to_current_best"),
+    }
 
 
 def _is_rejected_composite_field(decision: dict[str, Any]) -> bool:

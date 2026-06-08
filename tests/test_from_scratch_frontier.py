@@ -71,6 +71,17 @@ def test_from_scratch_capability_registry_marks_key_schedule_register_prune_axis
     assert candidate["resource_backend"] == "mode_addressed_lutrom"
 
 
+def test_from_scratch_capability_registry_marks_wordserial_axis_runnable():
+    axis = recommended_axis_capability("from_scratch_datapath_word_serial_sbox")
+    candidate = candidate_capability("from_scratch_aes_rolling_wordserial_core")
+
+    assert axis["runnable"] is True
+    assert axis["candidate_kind"] == "from_scratch_aes_rolling_wordserial_core"
+    assert candidate["runnable"] is True
+    assert candidate["microarchitecture_family"] == "rolling_key_word_serial_sbox"
+    assert candidate["sbox_ports"] == 4
+
+
 def test_from_scratch_capability_registry_marks_composite_field_axis_runnable():
     axis = recommended_axis_capability("from_scratch_composite_field_sbox")
     candidate = candidate_capability("from_scratch_aes_composite_field_sbox_core")
@@ -251,4 +262,60 @@ def test_from_scratch_frontier_generates_rolling_prune_after_composite_field_rej
     ]
     assert result["followups"][0]["direction_id"] == "from_scratch_key_schedule_register_prune"
     assert result["followups"][0]["key_schedule_mode"] == "rolling_pruned_live_key"
+    assert result["stop_reason"] == "generated_followups"
+
+
+def test_from_scratch_frontier_generates_rolling_prune_after_composite_field_timeout():
+    decisions = {
+        "decisions": [
+            {
+                "candidate": "from_scratch_aes_composite_field_sbox_core",
+                "direction_id": "from_scratch_composite_field_sbox",
+                "decision": "abandon_candidate",
+                "reason": "tool_timeout",
+                "implementation_passed": False,
+            }
+        ]
+    }
+
+    result = generate_from_scratch_followups(
+        decisions,
+        existing_candidates={"from_scratch_aes_composite_field_sbox_core"},
+        already_run={"from_scratch_aes_composite_field_sbox_core"},
+        direction_state={},
+        max_followups=2,
+    )
+
+    assert [item["name"] for item in result["followups"]] == [
+        "from_scratch_aes_true_single_sbox_mode_rolling_prune_core"
+    ]
+    assert result["followups"][0]["direction_id"] == "from_scratch_key_schedule_register_prune"
+    assert result["stop_reason"] == "generated_followups"
+
+
+def test_from_scratch_frontier_generates_wordserial_after_rolling_prune_not_better():
+    decisions = {
+        "decisions": [
+            {
+                "candidate": "from_scratch_aes_true_single_sbox_mode_rolling_prune_core",
+                "direction_id": "from_scratch_key_schedule_register_prune",
+                "decision": "record_evidence_candidate_not_better",
+                "reason": "does_not_beat_current_no_bram_best",
+                "area_delta_to_current_best": 0,
+            }
+        ]
+    }
+
+    result = generate_from_scratch_followups(
+        decisions,
+        existing_candidates={"from_scratch_aes_true_single_sbox_mode_rolling_prune_core"},
+        already_run={"from_scratch_aes_true_single_sbox_mode_rolling_prune_core"},
+        direction_state={},
+        max_followups=2,
+    )
+
+    assert [item["name"] for item in result["followups"]] == ["from_scratch_aes_rolling_wordserial_core"]
+    assert result["followups"][0]["direction_id"] == "from_scratch_datapath_word_serial_sbox"
+    assert result["followups"][0]["microarchitecture_family"] == "rolling_key_word_serial_sbox"
+    assert result["followups"][0]["sbox_ports"] == 4
     assert result["stop_reason"] == "generated_followups"

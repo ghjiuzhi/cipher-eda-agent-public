@@ -2459,7 +2459,7 @@ def test_from_scratch_campaign_preserves_followup_direction_metadata(tmp_path):
     )
     config_text = config_text.replace(
         "  max_repair_rounds: 2",
-        "  max_repair_rounds: 2\n  max_campaign_iterations: 3\n  convergence_patience: 1",
+        "  max_repair_rounds: 2\n  max_campaign_iterations: 4\n  convergence_patience: 1",
     )
     config_text = config_text + """
 automation:
@@ -2494,6 +2494,7 @@ automation:
             "from_scratch_aes_true_single_sbox_mode_split_core": (1314, 604, 0.5),
             "from_scratch_aes_composite_field_sbox_core": (2650, 607, -1.0),
             "from_scratch_aes_true_single_sbox_mode_rolling_prune_core": (1299, 604, 0.5),
+            "from_scratch_aes_rolling_wordserial_core": (2657, 541, 0.5),
         }
         lut, ff, wns = metrics_by_name[candidate_dir.name]
         (reports / "implementation_utilization.rpt").write_text(
@@ -2523,10 +2524,95 @@ automation:
         "from_scratch_aes_true_single_sbox_mode_split_core",
         "from_scratch_aes_composite_field_sbox_core",
         "from_scratch_aes_true_single_sbox_mode_rolling_prune_core",
+        "from_scratch_aes_rolling_wordserial_core",
     ]
     assert by_name["from_scratch_aes_true_single_sbox_mode_split_core"]["direction_id"] == "from_scratch_sbox_true_single_mode_split"
     assert by_name["from_scratch_aes_composite_field_sbox_core"]["direction_id"] == "from_scratch_composite_field_sbox"
     assert by_name["from_scratch_aes_true_single_sbox_mode_rolling_prune_core"]["direction_id"] == "from_scratch_key_schedule_register_prune"
+    assert by_name["from_scratch_aes_rolling_wordserial_core"]["direction_id"] == "from_scratch_datapath_word_serial_sbox"
+
+
+def test_from_scratch_campaign_continues_after_composite_field_timeout(tmp_path):
+    config_path = _make_project(tmp_path)
+    config_text = config_path.read_text(encoding="utf-8")
+    config_text = config_text.replace(
+        "clock_period_ns: 10.0",
+        "clock_period_ns: 10.0\n    implementation:\n      enabled: true\n      top_k: 1",
+    )
+    config_text = config_text.replace(
+        "  max_repair_rounds: 2",
+        "  max_repair_rounds: 2\n  max_campaign_iterations: 3\n  convergence_patience: 1",
+    )
+    config_text = config_text + """
+automation:
+  mode: full_auto
+  candidates:
+    - name: baseline
+      kind: baseline
+    - name: from_scratch_aes_true_single_sbox_mode_core
+      kind: from_scratch_aes_true_single_sbox_mode_core
+      tier: architecture
+      optimization_type: algorithmic_local_sweep
+      direction_id: from_scratch_sbox_true_single_mode
+"""
+    config_path.write_text(config_text, encoding="utf-8")
+    config = load_project_config(config_path)
+    impl_calls = []
+
+    def fake_sim(candidate_dir, script_path, executable):
+        log_path = candidate_dir / "vivado_sim.log"
+        stdout = "AES differential tests passed\n$finish called at time : 100 ns\nAES_AGENT_LATENCY decrypt=0 candidate=291 golden=291\n"
+        log_path.write_text(stdout, encoding="utf-8")
+        return VivadoRunResult(True, "vivado sim", log_path, stdout, "", 0)
+
+    def fake_synth(candidate_dir, script_path, executable):
+        return _fake_success_synth(candidate_dir)
+
+    def fake_impl(candidate_dir, script_path, executable):
+        impl_calls.append(candidate_dir.name)
+        reports = candidate_dir / "reports"
+        reports.mkdir(exist_ok=True)
+        if candidate_dir.name == "from_scratch_aes_composite_field_sbox_core":
+            log_path = candidate_dir / "vivado_impl.log"
+            log_path.write_text("Vivado batch timed out after 2700s\n", encoding="utf-8")
+            return VivadoRunResult(False, "vivado impl", log_path, log_path.read_text(encoding="utf-8"), "", -1)
+        metrics_by_name = {
+            "baseline": (2500, 900, 0.5),
+            "controller_from_scratch_aes_true_single_sbox_mode_core": (1299, 604, 0.5),
+            "from_scratch_aes_true_single_sbox_mode_split_core": (1314, 604, 0.5),
+            "from_scratch_aes_true_single_sbox_mode_rolling_prune_core": (1299, 604, 0.5),
+        }
+        lut, ff, wns = metrics_by_name[candidate_dir.name]
+        (reports / "implementation_utilization.rpt").write_text(
+            f"| Slice LUTs | {lut} | 0 |\n| Slice Registers | {ff} | 0 |\n| Block RAM Tile | 0 | 0 |\n",
+            encoding="utf-8",
+        )
+        (reports / "implementation_timing_summary.rpt").write_text(f"WNS(ns) {wns:.3f}\n", encoding="utf-8")
+        (reports / "implementation_power.rpt").write_text("Total On-Chip Power (W) 0.090\n", encoding="utf-8")
+        log_path = candidate_dir / "vivado_impl.log"
+        log_path.write_text("impl ok\n", encoding="utf-8")
+        return VivadoRunResult(True, "vivado impl", log_path, "impl ok\n", "", 0)
+
+    record = AESAgentController(
+        config=config,
+        provider=MockAesProvider(),
+        sim_runner=fake_sim,
+        synth_runner=fake_synth,
+        implementation_runner=fake_impl,
+        focus_candidates=["from_scratch_aes_true_single_sbox_mode_core"],
+    ).run(dry_run=False)
+    run_dir = Path(record["run_dir"])
+    campaign_state = json.loads((run_dir / "campaign_state.json").read_text(encoding="utf-8"))
+    decisions = json.loads((run_dir / "auto_advance_decisions.json").read_text(encoding="utf-8"))
+
+    assert "from_scratch_aes_composite_field_sbox_core" in impl_calls
+    assert "from_scratch_aes_true_single_sbox_mode_rolling_prune_core" in impl_calls
+    assert campaign_state["generated_followups"] == [
+        "from_scratch_aes_true_single_sbox_mode_split_core",
+        "from_scratch_aes_composite_field_sbox_core",
+        "from_scratch_aes_true_single_sbox_mode_rolling_prune_core",
+    ]
+    assert decisions["decisions"][0]["candidate"] == "from_scratch_aes_true_single_sbox_mode_rolling_prune_core"
 
 
 def test_from_scratch_priority_auto_directions_follow_runnable_registry():

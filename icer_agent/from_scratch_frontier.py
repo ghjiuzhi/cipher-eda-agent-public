@@ -26,6 +26,13 @@ FROM_SCRATCH_TRANSITIONS: dict[str, dict[str, Any]] = {
         "direction_id": "from_scratch_key_schedule_register_prune",
         "candidate_tier": "architecture",
         "optimization_type": "algorithmic_architecture_axis",
+    },
+    "from_scratch_aes_true_single_sbox_mode_rolling_prune_core": {
+        "name": "from_scratch_aes_rolling_wordserial_core",
+        "kind": "from_scratch_aes_rolling_wordserial_core",
+        "direction_id": "from_scratch_datapath_word_serial_sbox",
+        "candidate_tier": "architecture",
+        "optimization_type": "algorithmic_architecture_axis",
     }
 }
 
@@ -65,6 +72,18 @@ def generate_from_scratch_followups(
                 )
             continue
         if _is_rejected_composite_field(decision):
+            if len(followups) < max(0, max_followups):
+                _append_transition_followup(
+                    followups,
+                    skipped,
+                    candidate=str(decision.get("candidate") or ""),
+                    decision=decision,
+                    existing_candidates=existing_candidates,
+                    already_run=already_run,
+                    closed=closed,
+                )
+            continue
+        if _is_rejected_rolling_prune(decision):
             if len(followups) < max(0, max_followups):
                 _append_transition_followup(
                     followups,
@@ -176,15 +195,24 @@ def _is_dominated_mode_split(decision: dict[str, Any]) -> bool:
 
 
 def _is_rejected_composite_field(decision: dict[str, Any]) -> bool:
-    return (
-        _is_composite_field_candidate(str(decision.get("candidate") or ""))
-        and decision.get("decision") == "record_evidence_candidate_not_better"
-        and str(decision.get("reason") or "") in {"implementation_rejected_by_hard_constraints", "does_not_beat_current_no_bram_best"}
-    )
+    if not _is_composite_field_candidate(str(decision.get("candidate") or "")):
+        return False
+    reason = str(decision.get("reason") or "")
+    if decision.get("decision") == "record_evidence_candidate_not_better":
+        return reason in {"implementation_rejected_by_hard_constraints", "does_not_beat_current_no_bram_best"}
+    return decision.get("decision") == "abandon_candidate" and reason == "tool_timeout"
 
 
 def _is_composite_field_candidate(candidate: str) -> bool:
     return candidate.endswith("from_scratch_aes_composite_field_sbox_core")
+
+
+def _is_rejected_rolling_prune(decision: dict[str, Any]) -> bool:
+    return (
+        str(decision.get("candidate") or "").endswith("from_scratch_aes_true_single_sbox_mode_rolling_prune_core")
+        and decision.get("decision") == "record_evidence_candidate_not_better"
+        and str(decision.get("reason") or "") == "does_not_beat_current_no_bram_best"
+    )
 
 
 def _recommended_next_axes(dominated_directions: list[dict[str, Any]]) -> list[dict[str, Any]]:

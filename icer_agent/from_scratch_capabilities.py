@@ -154,6 +154,15 @@ FROM_SCRATCH_AXIS_CAPABILITIES: dict[str, dict[str, Any]] = {
             "from_scratch_aes_true_single_sbox_mode_core",
         ],
     },
+    "from_scratch_datapath_word_serial_sbox": {
+        "algorithmic_frontier": "from_scratch_aes",
+        "runnable": True,
+        "candidate_kind": "from_scratch_aes_rolling_wordserial_core",
+        "nearest_existing_generators": [
+            "from_scratch_aes_rolling_wordserial_core",
+            "from_scratch_aes_wordserial_core",
+        ],
+    },
 }
 
 

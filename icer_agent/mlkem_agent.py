@@ -11,6 +11,7 @@ from .ppa import rank_candidates
 from .project_config import ProjectConfig
 from .runtime.classifier import classify_failure
 from .vivado import VivadoRunResult, build_vivado_batch_command, parse_vivado_metrics, run_vivado_batch
+from .mlkem_frontier import generate_mlkem_followups
 
 
 VivadoRunner = Callable[[Path, Path, str | Path], VivadoRunResult]
@@ -109,7 +110,10 @@ class MLKEMAgentController:
         return record
 
     def _prepare_baseline_candidate(self, run_dir: Path) -> Path:
-        candidate_dir = run_dir / "candidates" / "baseline"
+        return self._prepare_candidate(run_dir, name="baseline")
+
+    def _prepare_candidate(self, run_dir: Path, *, name: str, synth_directive: str | None = None) -> Path:
+        candidate_dir = run_dir / "candidates" / name
         _copy_tree_contents(self.config.baseline_rtl_dir, candidate_dir / "rtl")
         _copy_tree_contents(self.config.testbench_dir, candidate_dir / "tb")
         if self.config.constraints_dir.exists():
@@ -125,6 +129,7 @@ class MLKEMAgentController:
             top_module=self.config.top_module,
             part=self.config.vivado.part,
             clock_period_ns=self.config.vivado.clock_period_ns,
+            synth_directive=synth_directive,
         )
         _write(candidate_dir / "scripts" / "run_synth.tcl", synth_tcl)
         if self.config.vivado.implementation_enabled:
@@ -219,12 +224,44 @@ class MLKEMAgentController:
             passport.write()
             return "infrastructure_failed"
 
+        candidate_record = self._run_synth_candidate(candidate_dir, name="baseline", stage="mlkem_vivado_baseline", passport=passport)
+
+        if self.config.vivado.implementation_enabled and candidate_record["passed"]:
+            implementation_record = self._run_baseline_implementation(candidate_dir, passport)
+            candidate_record["implementation"] = implementation_record
+            if implementation_record["passed"]:
+                candidate_record["metrics"] = implementation_record["metrics"]
+            _write(candidate_dir / "metrics.json", json.dumps(candidate_record, ensure_ascii=False, indent=2))
+            if not implementation_record["passed"]:
+                return "implementation_failed"
+
+        candidate_records = [candidate_record]
+        summary = self._rank_candidate_records(candidate_records)
+        run_dir = candidate_dir.parent.parent
+        if summary["ranked"] and self.config.agent.autonomy_mode == "evidence_converged":
+            summary = self._run_mlkem_ppa_campaign(run_dir, candidate_records, summary, passport)
+        _write(run_dir / "ppa_summary.json", json.dumps(summary, ensure_ascii=False, indent=2))
+        passport.record_step(
+            stage="mlkem_ppa_ranking",
+            status="passed" if summary["ranked"] else "failed",
+            inputs=["candidates/*/metrics.json"],
+            outputs=["ppa_summary.json"],
+            command=None,
+            log_path=None,
+            summary="Ranked ML-KEM baseline candidate using the project PPA objective weights.",
+            metrics={"passing_candidates": len(summary["ranked"]), "rejected_candidates": len(summary["rejected"])},
+        )
+        passport.write()
+        return "completed" if summary["ranked"] else "no_passing_candidates"
+
+    def _run_synth_candidate(self, candidate_dir: Path, *, name: str, stage: str, passport: DesignPassport) -> dict[str, Any]:
+        executable = self._vivado_executable()
         result = self._run_vivado_candidate(candidate_dir, executable)
         log_text = result.stdout + result.stderr
         metrics = parse_vivado_metrics(candidate_dir / "reports") if result.passed else {}
         failure = None if result.passed else classify_failure("vivado_synth", log_text).value
         candidate_record = {
-            "name": "baseline",
+            "name": name,
             "passed": result.passed,
             "metrics": metrics,
             "command": result.command,
@@ -234,45 +271,100 @@ class MLKEMAgentController:
         }
         _write(candidate_dir / "metrics.json", json.dumps(candidate_record, ensure_ascii=False, indent=2))
         passport.record_step(
-            stage="mlkem_vivado_baseline",
+            stage=stage,
             status="passed" if result.passed else "failed",
-            inputs=["candidates/baseline"],
-            outputs=["candidates/baseline/reports", "candidates/baseline/metrics.json"],
+            inputs=[f"candidates/{name}"],
+            outputs=[f"candidates/{name}/reports", f"candidates/{name}/metrics.json"],
             command=result.command,
             log_path=str(result.log_path),
-            summary=f"ML-KEM baseline Vivado synthesis returncode={result.returncode}",
+            summary=f"ML-KEM Vivado synthesis for {name} returncode={result.returncode}",
             metrics=metrics,
             failure_class=failure,
         )
         passport.write()
+        return candidate_record
 
-        if self.config.vivado.implementation_enabled and result.passed:
-            implementation_record = self._run_baseline_implementation(candidate_dir, passport)
-            candidate_record["implementation"] = implementation_record
-            if implementation_record["passed"]:
-                candidate_record["metrics"] = implementation_record["metrics"]
-            _write(candidate_dir / "metrics.json", json.dumps(candidate_record, ensure_ascii=False, indent=2))
-            if not implementation_record["passed"]:
-                return "implementation_failed"
-
-        summary = rank_candidates(
-            [candidate_record],
+    def _rank_candidate_records(self, candidate_records: list[dict[str, Any]]) -> dict[str, Any]:
+        return rank_candidates(
+            candidate_records,
             weights=self.config.scenario.objective_weights,
             min_wns_ns=float(self.config.scenario.hard_constraints.get("timing_wns_min_ns", 0.0)),
         )
-        _write(candidate_dir.parent.parent / "ppa_summary.json", json.dumps(summary, ensure_ascii=False, indent=2))
-        passport.record_step(
-            stage="mlkem_ppa_ranking",
-            status="passed" if summary["ranked"] else "failed",
-            inputs=["candidates/baseline/metrics.json"],
-            outputs=["ppa_summary.json"],
-            command=None,
-            log_path=None,
-            summary="Ranked ML-KEM baseline candidate using the project PPA objective weights.",
-            metrics={"passing_candidates": len(summary["ranked"]), "rejected_candidates": len(summary["rejected"])},
-        )
-        passport.write()
-        return "completed" if summary["ranked"] else "no_passing_candidates"
+
+    def _run_mlkem_ppa_campaign(
+        self,
+        run_dir: Path,
+        candidate_records: list[dict[str, Any]],
+        summary: dict[str, Any],
+        passport: DesignPassport,
+    ) -> dict[str, Any]:
+        iterations: list[dict[str, Any]] = []
+        generated_followups: list[str] = []
+        best_by_iteration: list[dict[str, Any]] = []
+        stop_reason = "not_started"
+        already_run = {str(record.get("name")) for record in candidate_records}
+        existing_candidates = {path.name for path in (run_dir / "candidates").iterdir() if path.is_dir()}
+        closed_directions: set[str] = set()
+
+        for iteration_index in range(max(0, self.config.agent.max_campaign_iterations)):
+            frontier = generate_mlkem_followups(
+                summary,
+                already_run=already_run,
+                existing_candidates=existing_candidates,
+                closed_directions=closed_directions,
+                max_followups=self.config.agent.max_followups_per_iteration,
+            )
+            followups = list(frontier.get("followups") or [])
+            if not followups:
+                stop_reason = str(frontier.get("stop_reason") or "no_runnable_followups")
+                break
+
+            iteration_results: list[dict[str, Any]] = []
+            for followup in followups:
+                name = str(followup["name"])
+                candidate_dir = self._prepare_candidate(run_dir, name=name, synth_directive=followup.get("synth_directive"))
+                record = self._run_synth_candidate(
+                    candidate_dir,
+                    name=name,
+                    stage="mlkem_ppa_campaign_iteration",
+                    passport=passport,
+                )
+                record["direction_id"] = followup.get("direction_id")
+                record["candidate_tier"] = followup.get("candidate_tier")
+                record["optimization_type"] = followup.get("optimization_type")
+                _write(candidate_dir / "metrics.json", json.dumps(record, ensure_ascii=False, indent=2))
+                candidate_records.append(record)
+                iteration_results.append(record)
+                generated_followups.append(name)
+                already_run.add(name)
+                existing_candidates.add(name)
+
+            summary = self._rank_candidate_records(candidate_records)
+            best = dict(summary["ranked"][0]) if summary.get("ranked") else {}
+            if best:
+                best_by_iteration.append({"name": best.get("name"), "metrics": best.get("metrics", {})})
+            iterations.append(
+                {
+                    "index": iteration_index,
+                    "generated_followups": [str(item["name"]) for item in followups],
+                    "results": iteration_results,
+                    "best": best,
+                    "stop_reason": "iteration_complete",
+                }
+            )
+
+        if stop_reason == "not_started":
+            stop_reason = "max_campaign_iterations_reached"
+        state = {
+            "iterations": iterations,
+            "generated_followups": generated_followups,
+            "best_by_iteration": best_by_iteration,
+            "closed_directions": sorted(closed_directions),
+            "stop_reason": stop_reason,
+        }
+        _write(run_dir / "mlkem_campaign_state.json", json.dumps(state, ensure_ascii=False, indent=2))
+        _write(run_dir / "mlkem_campaign_summary.md", _mlkem_campaign_summary_markdown(state))
+        return summary
 
     def _run_baseline_implementation(self, candidate_dir: Path, passport: DesignPassport) -> dict[str, Any]:
         executable = self._vivado_executable()
@@ -343,7 +435,12 @@ def _require_hdl_files(path: Path, label: str) -> None:
         raise ValueError(f"{label} directory must contain at least one Verilog/SystemVerilog file: {path}")
 
 
-def _build_mlkem_vivado_tcl(*, top_module: str, part: str, clock_period_ns: float) -> str:
+def _build_mlkem_vivado_tcl(*, top_module: str, part: str, clock_period_ns: float, synth_directive: str | None = None) -> str:
+    synth_line = (
+        f"synth_design -top $top_module -part $part_name -directive {synth_directive}"
+        if synth_directive
+        else "synth_design -top $top_module -part $part_name"
+    )
     return f"""set top_module {top_module}
 set part_name {part}
 set report_dir reports
@@ -375,7 +472,7 @@ if {{[llength [glob -nocomplain constraints/*.xdc]] > 0}} {{
 }} else {{
   create_clock -period {clock_period_ns} [get_ports clk]
 }}
-synth_design -top $top_module -part $part_name
+{synth_line}
 report_utilization -file $report_dir/utilization.rpt
 report_timing_summary -file $report_dir/timing_summary.rpt
 report_power -file $report_dir/power.rpt
@@ -446,3 +543,17 @@ write_checkpoint -force $output_dir/${{top_module}}_impl.dcp
 def _write(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text.replace("\r\n", "\n").replace("\r", "\n"), encoding="utf-8", newline="\n")
+
+
+def _mlkem_campaign_summary_markdown(state: dict[str, Any]) -> str:
+    rows = ["# ML-KEM Autonomous PPA Campaign", "", f"Stop reason: `{state.get('stop_reason', '')}`.", ""]
+    generated = list(state.get("generated_followups") or [])
+    rows.append("Generated follow-ups: " + (", ".join(f"`{name}`" for name in generated) if generated else "none") + ".")
+    rows.append("")
+    for item in state.get("best_by_iteration") or []:
+        metrics = dict(item.get("metrics") or {})
+        rows.append(
+            f"- Best: `{item.get('name')}` LUT={metrics.get('lut')} FF={metrics.get('ff')} "
+            f"BRAM={metrics.get('bram')} DSP={metrics.get('dsp')} WNS={metrics.get('wns_ns')}"
+        )
+    return "\n".join(rows) + "\n"

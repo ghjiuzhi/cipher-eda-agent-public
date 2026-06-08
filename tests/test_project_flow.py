@@ -275,6 +275,7 @@ scenario:
     latency: 0.10
 agent:
   max_candidates: 1
+  autonomy_mode: baseline_only
 flow:
   mode: autonomous_agent
 """.strip(),
@@ -447,6 +448,7 @@ scenario:
     latency: 0.10
 agent:
   max_candidates: 1
+  autonomy_mode: baseline_only
 flow:
   mode: autonomous_agent
 """.strip(),
@@ -525,6 +527,7 @@ scenario:
     latency: 0.10
 agent:
   max_candidates: 1
+  autonomy_mode: baseline_only
 flow:
   mode: autonomous_agent
 """.strip(),
@@ -576,6 +579,95 @@ flow:
     assert calls == [("synth", "scripts/run_synth.tcl"), ("implementation", "scripts/run_implementation.tcl")]
     assert implementation["metrics"]["lut"] == 4300
     assert any(step["stage"] == "mlkem_implementation_baseline" for step in passport["steps"])
+
+
+def test_mlkem_agent_autonomous_ppa_campaign_runs_generated_followup(tmp_path):
+    project_dir = tmp_path / "MLKEM-Optimize"
+    (project_dir / "rtl" / "baseline").mkdir(parents=True)
+    (project_dir / "tb" / "baseline").mkdir(parents=True)
+    (project_dir / "constraints").mkdir()
+    (project_dir / "rtl" / "baseline" / "mlkem_top.v").write_text("module mlkem_top; endmodule\n", encoding="utf-8")
+    (project_dir / "tb" / "baseline" / "mlkem_top_tb.v").write_text("module mlkem_top_tb; endmodule\n", encoding="utf-8")
+    (project_dir / "constraints" / "mlkem_top.xdc").write_text("create_clock -period 10 [get_ports clk]\n", encoding="utf-8")
+    config_path = project_dir / "project.yaml"
+    config_path.write_text(
+        """
+project:
+  name: mlkem-optimize
+  algorithm: ML-KEM-512
+  top_module: mlkem_top
+source:
+  mode: baseline_rtl
+  baseline_rtl_dir: rtl/baseline
+  testbench_dir: tb/baseline
+  constraints_dir: constraints
+toolchain:
+  primary: vivado
+  vivado:
+    executable: vivado
+    part: xc7s50csga324-1
+    clock_period_ns: 10.0
+scenario:
+  name: area_first
+  hard_constraints:
+    timing_wns_min_ns: 0.0
+  objective_weights:
+    area: 0.70
+    power: 0.20
+    latency: 0.10
+agent:
+  max_candidates: 1
+  max_campaign_iterations: 2
+  max_followups_per_iteration: 2
+flow:
+  mode: autonomous_agent
+""".strip(),
+        encoding="utf-8",
+    )
+
+    from icer_agent.project_config import load_project_config
+
+    calls = []
+    lut_by_candidate = {
+        "baseline": 6862,
+        "mlkem_synth_area_optimized_high": 6400,
+        "mlkem_synth_area_optimized_medium": 7000,
+    }
+
+    def fake_synth(candidate_dir, script_path, executable):
+        calls.append(candidate_dir.name)
+        reports = candidate_dir / "reports"
+        reports.mkdir(exist_ok=True)
+        lut = lut_by_candidate[candidate_dir.name]
+        (reports / "utilization.rpt").write_text(
+            f"| Slice LUTs | {lut} | 0 |\n| Slice Registers | 3900 | 0 |\n| Block RAM Tile | 4.5 | 0 |\n| DSPs | 2 | 0 |\n",
+            encoding="utf-8",
+        )
+        (reports / "timing_summary.rpt").write_text("WNS(ns) 0.300\n", encoding="utf-8")
+        (reports / "power.rpt").write_text("Total On-Chip Power (W) 0.33\n", encoding="utf-8")
+        (candidate_dir / "vivado.log").write_text("mlkem synth ok\n", encoding="utf-8")
+        return VivadoRunResult(True, f"{executable} -mode batch -source {script_path.as_posix()}", candidate_dir / "vivado.log", "ok\n", "", 0)
+
+    config = load_project_config(config_path)
+    record = MLKEMAgentController(config=config, provider=object(), synth_runner=fake_synth).run(dry_run=False)
+    run_dir = Path(record["run_dir"])
+    summary = json.loads((run_dir / "ppa_summary.json").read_text(encoding="utf-8"))
+    campaign_state = json.loads((run_dir / "mlkem_campaign_state.json").read_text(encoding="utf-8"))
+    passport = json.loads((run_dir / "design_passport.json").read_text(encoding="utf-8"))
+    followup_tcl = (run_dir / "candidates" / "mlkem_synth_area_optimized_high" / "scripts" / "run_synth.tcl").read_text(encoding="utf-8")
+
+    assert record["final_status"] == "completed"
+    assert calls == ["baseline", "mlkem_synth_area_optimized_high", "mlkem_synth_area_optimized_medium"]
+    assert summary["ranked"][0]["name"] == "mlkem_synth_area_optimized_high"
+    assert summary["ranked"][0]["metrics"]["lut"] == 6400
+    assert "AreaOptimized_high" in followup_tcl
+    assert campaign_state["iterations"][0]["generated_followups"] == [
+        "mlkem_synth_area_optimized_high",
+        "mlkem_synth_area_optimized_medium",
+    ]
+    assert campaign_state["best_by_iteration"][0]["name"] == "mlkem_synth_area_optimized_high"
+    assert any(step["stage"] == "mlkem_ppa_campaign_iteration" for step in passport["steps"])
+    assert (run_dir / "mlkem_campaign_summary.md").exists()
 
 
 def test_project_flow_full_auto_runs_candidates_and_writes_summary(tmp_path):

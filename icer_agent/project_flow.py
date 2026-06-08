@@ -8,6 +8,7 @@ from typing import Callable
 
 from .aes_agent import AESAgentController
 from .llm import LLMProvider
+from .mlkem_agent import MLKEMAgentController
 from .passport import DesignPassport
 from .project_config import ProjectConfig, load_project_config
 from .ppa import rank_candidates
@@ -37,6 +38,17 @@ class ProjectFlowController:
         if config.flow_mode == "autonomous_agent":
             if self.provider is None:
                 raise ValueError("Autonomous agent flow requires an LLM provider.")
+            if _is_mlkem_algorithm(config.algorithm):
+                return MLKEMAgentController(
+                    config=config,
+                    provider=self.provider,
+                    synth_runner=self.vivado_runner,
+                    implementation_runner=self.vivado_runner,
+                    llm_timeout_sec=config.llm.timeout_sec,
+                    focus_candidates=self.focus_candidates,
+                ).run(dry_run=dry_run)
+            if not _is_aes_algorithm(config.algorithm):
+                raise ValueError(f"Unsupported autonomous_agent algorithm: {config.algorithm}")
             return AESAgentController(
                 config=config,
                 provider=self.provider,
@@ -206,6 +218,15 @@ def _is_file_like_executable(executable: Path | None) -> bool:
     if executable is None:
         return False
     return executable.is_absolute() or executable.parent != Path(".")
+
+
+def _is_aes_algorithm(algorithm: str) -> bool:
+    return "aes" in algorithm.casefold()
+
+
+def _is_mlkem_algorithm(algorithm: str) -> bool:
+    normalized = algorithm.casefold().replace("_", "-").replace(" ", "-")
+    return normalized.startswith("ml-kem") or normalized.startswith("mlkem") or "kyber" in normalized
 
 
 def _copy_tree_contents(source: Path, destination: Path) -> None:
